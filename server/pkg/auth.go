@@ -70,23 +70,29 @@ func (s *authServer) Check(ctx context.Context, req *authv3.CheckRequest) (*auth
 	headers := httpAttrs.GetHeaders()
 	host := httpAttrs.GetHost()
 
-	task, err := s.findTaskByRequest(host, headers)
-	if err != nil {
-		s.metrics.ObserveAuthFailure(authReasonTaskLookup, nil)
-		s.logger.Warnf("failed to find task during auth check: %s", err)
-		return deniedResponse, nil
+	// Envoy supplies the operation ID from the matched path route. Client headers
+	// cannot change which operation is checked for that route.
+	operationID := req.GetAttributes().GetContextExtensions()[pathOperationIDContextKey]
+	if operationID == "" {
+		task, err := s.findTaskByRequest(host, headers)
+		if err != nil {
+			s.metrics.ObserveAuthFailure(authReasonTaskLookup, nil)
+			s.logger.Warnf("failed to find task during auth check: %s", err)
+			return deniedResponse, nil
+		}
+
+		// Skip auth for UI static assets on the legacy routes.
+		if task.service == "ui" && strings.HasPrefix(path, "/static") {
+			s.logger.Debugf("skip auth for 'ui' service for statics on path %s", path)
+			s.metrics.ObserveAuthSuccess(authReasonStaticBypass)
+			return okResponse, nil
+		}
+		operationID = task.operationID
 	}
 
-	// skip auth for UI services for statics; currently it is the case for SPYT UI
-	if task.service == "ui" && strings.HasPrefix(path, "/static") {
-		s.logger.Debugf("skip auth for 'ui' service for statics on path %s", path)
-		s.metrics.ObserveAuthSuccess(authReasonStaticBypass)
-		return okResponse, nil
-	}
+	s.logger.Debugf("auth for path %q, operation %q", path, operationID)
 
-	s.logger.Debugf("auth for path %q, task %v", path, task)
-
-	result, cacheStatus, err := s.checkOperationPermission(ctx, task.operationID, headers)
+	result, cacheStatus, err := s.checkOperationPermission(ctx, operationID, headers)
 	// The upcoming rate limiter will run after the permission check. Record one
 	// final authorization outcome per request here, after both checks.
 	s.metrics.observeUserRequest(result, cacheStatus)
