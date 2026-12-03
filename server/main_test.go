@@ -30,6 +30,8 @@ func TestServerStartupTimeouts(t *testing.T) {
 		{"defaults", nil, "auth-check-timeout=800ms, yt-light-request-timeout=10s"},
 		{"auth override", []string{"-auth-check-timeout=2.5s"}, "auth-check-timeout=2.5s, yt-light-request-timeout=10s"},
 		{"YT override", []string{"-yt-light-request-timeout=25s"}, "auth-check-timeout=800ms, yt-light-request-timeout=25s"},
+		{"per-user metrics default", nil, "user-request-metrics-enabled=false"},
+		{"per-user metrics opt-in", []string{"-user-request-metrics-enabled"}, "user-request-metrics-enabled=true"},
 		{"series TTL default", nil, "user-request-series-ttl=24h0m0s"},
 		{"series TTL override", []string{"-user-request-series-ttl=2h"}, "user-request-series-ttl=2h0m0s"},
 		{"series TTL zero", []string{"-user-request-series-ttl=0"}, "user-request-series-ttl must be positive"},

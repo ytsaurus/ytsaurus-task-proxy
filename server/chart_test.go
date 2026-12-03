@@ -12,6 +12,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestChartUserRequestMetricsOptIn(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("Helm is required for chart regression tests")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   bool
+	}{
+		{name: "defaults"},
+		{name: "scraping enabled", values: []string{"--set", "monitoring.enabled=true"}},
+		{name: "per-user opt-in", values: []string{"--set", "monitoring.userRequestMetricsEnabled=true"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"template", "test", "../chart", "--show-only", "templates/deployment.yaml"}
+			out, err := exec.Command(helm, append(args, tc.values...)...).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			require.Equal(t, tc.want, strings.Contains(string(out), "-user-request-metrics-enabled=true"))
+		})
+	}
+}
+
 func TestChartTimeoutArguments(t *testing.T) {
 	helm, err := exec.LookPath("helm")
 	if err != nil {

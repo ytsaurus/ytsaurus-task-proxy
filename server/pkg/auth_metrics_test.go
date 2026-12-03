@@ -44,11 +44,17 @@ func TestAuthCheckCountsAuthenticatedUserRequests(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		cache       bool
+		userMetrics bool
 		whoamiCalls int32
 		wantSamples string
 	}{
 		{
+			name:        "per-user metrics off by default",
+			whoamiCalls: 10,
+		},
+		{
 			name:        "without auth cache",
+			userMetrics: true,
 			whoamiCalls: 10,
 			wantSamples: `yt_task_proxy_user_requests_total{auth_result="allowed",cache="disabled",user="alice"} 2
 yt_task_proxy_user_requests_total{auth_result="permission_denied",cache="disabled",user="bob"} 2
@@ -60,6 +66,7 @@ yt_task_proxy_user_requests_total{auth_result="infra_grpc_unavailable",cache="di
 		{
 			name:        "with auth cache",
 			cache:       true,
+			userMetrics: true,
 			whoamiCalls: 7,
 			wantSamples: `yt_task_proxy_user_requests_total{auth_result="allowed",cache="hit",user="alice"} 1
 yt_task_proxy_user_requests_total{auth_result="allowed",cache="miss",user="alice"} 1
@@ -100,6 +107,9 @@ yt_task_proxy_user_requests_total{auth_result="infra_grpc_unavailable",cache="mi
 			registry := prometheus.NewRegistry()
 			auth := CreateAuthServer(userMetricsPermissionClient{}, strings.TrimPrefix(ytProxy.URL, "http://"), DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{Enabled: tc.cache})
 			auth.metrics = NewMetrics(registry)
+			if tc.userMetrics {
+				auth.metrics.EnableUserRequestMetrics()
+			}
 			auth.SetTasksData(map[string]Task{
 				"task":    {operationID: "1-2-3-4", service: "ui"},
 				"invalid": {operationID: "invalid", service: "ui"},
@@ -140,9 +150,20 @@ yt_task_proxy_user_requests_total{auth_result="infra_grpc_unavailable",cache="mi
 
 			require.Equal(t, tc.whoamiCalls, whoamiCalls.Load())
 			require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(`
+# HELP yt_task_proxy_auth_success_total Successful authorization outcomes grouped by reason.
+# TYPE yt_task_proxy_auth_success_total counter
+yt_task_proxy_auth_success_total{reason="authorized"} 2
+yt_task_proxy_auth_success_total{reason="static_bypass"} 1
+`), "yt_task_proxy_auth_success_total"))
+
+			expected := ""
+			if tc.wantSamples != "" {
+				expected = `
 # HELP yt_task_proxy_user_requests_total Task Proxy authorization requests by authenticated YTsaurus user, cache status, and authorization result.
 # TYPE yt_task_proxy_user_requests_total counter
-`+tc.wantSamples), "yt_task_proxy_user_requests_total"))
+` + tc.wantSamples
+			}
+			require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(expected), "yt_task_proxy_user_requests_total"))
 		})
 	}
 }

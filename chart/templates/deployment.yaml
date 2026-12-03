@@ -63,6 +63,9 @@ spec:
         {{- if hasKey .Values.timeouts "ytLightRequestTimeout" }}
         - "-yt-light-request-timeout={{ .Values.timeouts.ytLightRequestTimeout }}"
         {{- end }}
+        {{- if .Values.monitoring.userRequestMetricsEnabled }}
+        - "-user-request-metrics-enabled={{ .Values.monitoring.userRequestMetricsEnabled }}"
+        {{- end }}
         {{- if hasKey .Values.monitoring "userRequestSeriesTTL" }}
         - "-user-request-series-ttl={{ .Values.monitoring.userRequestSeriesTTL }}"
         {{- end }}

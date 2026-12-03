@@ -70,13 +70,24 @@ authorization deadline. The server logs both configured values at startup.
 
 ## Monitoring requests by user
 
-Task Proxy exposes `yt_task_proxy_user_requests_total{user,cache,auth_result}` on the
-server's `/metrics/prometheus` endpoint. With `monitoring.enabled: true`, the
-Helm chart scrapes server and Envoy metrics through the internal
-`<release>-metrics` service. Run one Task Proxy release per namespace.
+Per-user request metrics are off by default. To expose
+`yt_task_proxy_user_requests_total{user,cache,auth_result}` on
+`/metrics/prometheus`, set `monitoring.userRequestMetricsEnabled: true` in Helm
+or pass `-user-request-metrics-enabled` to the server. With
+`monitoring.enabled: true`, the Helm chart configures scraping for server and
+Envoy metrics through the internal `<release>-metrics` service. Run one Task
+Proxy release per namespace.
 The `job` label keeps the release name and the `service` label uses the new
 service name. Update custom scrape targets and queries that filter on the old
 service name.
+
+Before enabling per-user metrics, restrict access to TCP port 9102 on Task Proxy
+Pods to trusted scrapers and restrict access to the monitoring backend. The
+metrics endpoint accepts unauthenticated requests on the Pod IP. For Kubernetes
+workloads, use an ingress NetworkPolicy supported by your network plugin. Allow
+TCP 9102 from the scraper Pods, preserve ingress needed on other ports, and
+check that other policies selecting Task Proxy Pods grant no broader access to
+TCP 9102. [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/#the-two-sorts-of-pod-isolation)
 
 The counter increments once for each authorization request with a verified
 YTsaurus login, including requests denied by the operation permission check.
@@ -84,8 +95,7 @@ Requests that bypass authorization or fail before a login is known are excluded.
 For gRPC streams and WebSockets, the counter measures authorization of the
 request or handshake.
 
-- `user` is the verified YTsaurus login. Restrict access to the metrics endpoint
-  and the monitoring backend.
+- `user` is the verified YTsaurus login.
 - `cache` describes the operation permission cache. It is `hit` when a valid
   entry is available on the initial lookup, `miss` when there is no valid
   entry on that lookup (including requests waiting for an in-flight check),

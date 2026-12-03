@@ -39,6 +39,7 @@ func main() {
 		streamIdleTimeoutSeconds int
 		authCheckTimeout         time.Duration
 		ytLightRequestTimeout    time.Duration
+		userMetricsEnabled       bool
 		userRequestSeriesTTL     time.Duration
 	}
 	flag.StringVar(&args.ytProxy, "yt-proxy", "", "YT proxy host")
@@ -58,6 +59,7 @@ func main() {
 	flag.IntVar(&args.streamIdleTimeoutSeconds, "stream-idle-timeout-seconds", int(defaultTimeoutConfig.StreamIdleTimeout/time.Second), "maximum idle time in seconds for an upstream request or response stream (0 disables the timeout)")
 	flag.DurationVar(&args.authCheckTimeout, "auth-check-timeout", defaultTimeoutConfig.AuthCheckTimeout, "maximum time for the complete Envoy authorization check; positive duration with units (e.g. 800ms, 2s)")
 	flag.DurationVar(&args.ytLightRequestTimeout, "yt-light-request-timeout", pkg.DefaultYTLightRequestTimeout, "maximum time for one light YT SDK call including retries and backoffs; positive duration with units (e.g. 10s)")
+	flag.BoolVar(&args.userMetricsEnabled, "user-request-metrics-enabled", false, "collect and expose request metrics with verified YTsaurus logins")
 	flag.DurationVar(&args.userRequestSeriesTTL, "user-request-series-ttl", 24*time.Hour, "idle TTL for per-user request metric series; positive duration with units (e.g. 24h)")
 	flag.Parse()
 
@@ -116,7 +118,7 @@ func main() {
 		log.Fatal("user-request-series-ttl must be positive (use a duration with units, e.g. 24h)")
 	}
 	log.Printf("configured timeouts: auth-check-timeout=%s, yt-light-request-timeout=%s", timeoutConfig.AuthCheckTimeout, args.ytLightRequestTimeout)
-	log.Printf("configured user request metrics: user-request-series-ttl=%s", args.userRequestSeriesTTL)
+	log.Printf("configured user request metrics: user-request-metrics-enabled=%t, user-request-series-ttl=%s", args.userMetricsEnabled, args.userRequestSeriesTTL)
 
 	ytTokenBytes, err := os.ReadFile(args.ytTokenPath)
 	if err != nil {
@@ -153,7 +155,10 @@ func main() {
 
 	taskUpdater := pkg.CreateTaskUpdater(args.baseDomain, tls, args.authEnabled, timeoutConfig, authServer, taskDiscovery, cache)
 
-	go pkg.DefaultMetrics().RunUserRequestSeriesCleanup(ctx, args.userRequestSeriesTTL)
+	if args.userMetricsEnabled {
+		pkg.DefaultMetrics().EnableUserRequestMetrics()
+		go pkg.DefaultMetrics().RunUserRequestSeriesCleanup(ctx, args.userRequestSeriesTTL)
+	}
 
 	go func() {
 		if err := pkg.ServeMetrics(pkg.DefaultGatherer()); err != nil {

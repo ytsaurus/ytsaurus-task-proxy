@@ -19,6 +19,7 @@ import (
 func TestMetricsHandler(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
+	metrics.EnableUserRequestMetrics()
 
 	metrics.ObserveAuthSuccess(authReasonAuthorized)
 	metrics.ObserveAuthFailure(authReasonPermissionDenied, nil)
@@ -76,6 +77,7 @@ func TestMetricsHandler(t *testing.T) {
 func TestUserRequestSeriesExpiry(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
+	metrics.EnableUserRequestMetrics()
 	allowed := authPermissionResult{login: "alice", reason: authReasonAuthorized}
 	denied := authPermissionResult{login: "alice", reason: authReasonPermissionDenied}
 	metrics.observeUserRequest(allowed, authCacheHit)
@@ -112,6 +114,7 @@ func TestUserRequestSeriesExpiry(t *testing.T) {
 
 func TestUserRequestSeriesCleanupDuringIdle(t *testing.T) {
 	metrics := NewMetrics(prometheus.NewRegistry())
+	metrics.EnableUserRequestMetrics()
 	metrics.observeUserRequest(authPermissionResult{login: "alice", reason: authReasonAuthorized}, authCacheHit)
 
 	ctx, cancel := context.WithCancel(t.Context())
