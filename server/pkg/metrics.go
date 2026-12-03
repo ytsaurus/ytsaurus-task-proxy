@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -18,6 +19,8 @@ import (
 )
 
 type Metrics struct {
+	userRequestsMu           sync.Mutex
+	userRequestsLastSeen     map[userRequestSeries]time.Time
 	userRequests             *prometheus.CounterVec
 	authSuccesses            *prometheus.CounterVec
 	authFailures             *prometheus.CounterVec
@@ -34,6 +37,12 @@ type Metrics struct {
 	discoveryInfraErrors     *prometheus.CounterVec
 	ytRequestError           *prometheus.CounterVec
 	ytRequestDuration        *prometheus.HistogramVec
+}
+
+type userRequestSeries struct {
+	user       string
+	cache      authCacheStatus
+	authResult string
 }
 
 const (
@@ -61,6 +70,7 @@ const (
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	m := &Metrics{
+		userRequestsLastSeen: make(map[userRequestSeries]time.Time),
 		userRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "yt_task_proxy_user_requests_total",
@@ -202,7 +212,41 @@ func (m *Metrics) observeUserRequest(result authPermissionResult, cacheStatus au
 	if result.allowed() {
 		reason = "allowed"
 	}
-	m.userRequests.WithLabelValues(result.login, string(cacheStatus), reason).Inc()
+	series := userRequestSeries{user: result.login, cache: cacheStatus, authResult: reason}
+
+	// Keep increments and deletion of the corresponding CounterVec entry serialized.
+	m.userRequestsMu.Lock()
+	defer m.userRequestsMu.Unlock()
+	m.userRequests.WithLabelValues(series.user, string(series.cache), series.authResult).Inc()
+	m.userRequestsLastSeen[series] = time.Now()
+}
+
+// RunUserRequestSeriesCleanup removes idle user-request series until ctx is canceled.
+// The TTL must be positive.
+func (m *Metrics) RunUserRequestSeriesCleanup(ctx context.Context, ttl time.Duration) {
+	ticker := time.NewTicker(min(ttl, time.Minute))
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			m.expireUserRequestSeries(now.Add(-ttl))
+		}
+	}
+}
+
+func (m *Metrics) expireUserRequestSeries(cutoff time.Time) {
+	m.userRequestsMu.Lock()
+	defer m.userRequestsMu.Unlock()
+
+	for series, lastSeen := range m.userRequestsLastSeen {
+		if !lastSeen.After(cutoff) {
+			m.userRequests.DeleteLabelValues(series.user, string(series.cache), series.authResult)
+			delete(m.userRequestsLastSeen, series)
+		}
+	}
 }
 
 func (m *Metrics) ObserveAuthSuccess(reason string) {

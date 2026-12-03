@@ -97,9 +97,17 @@ request or handshake.
   decision retains its outcome. Background cache refreshes are excluded from
   this counter.
 
-Each replica exports one series per observed combination of labels. When rate
-limiting is added, a rejected request can use `auth_result="rate_limited"` in
-the same counter. The `cache` label will still describe the ACL lookup.
+Each replica removes a series after 24 hours without a request for that label
+combination. Set `monitoring.userRequestSeriesTTL` in Helm or
+`-user-request-series-ttl` on the server to change the idle TTL. Use a positive
+Go duration longer than the scrape interval and the query windows used for
+`rate` and `increase`. The first request after removal creates a counter
+starting at one. Previously scraped samples remain in the monitoring backend
+according to its retention policy.
+
+When rate limiting is added, a rejected request can use
+`auth_result="rate_limited"` in the same counter. The `cache` label will still
+describe the ACL lookup.
 
 Use these PromQL expressions for a single user. Filter by deployment labels
 such as `namespace` and `job` when sharing a monitoring backend.

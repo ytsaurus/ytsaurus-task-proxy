@@ -59,6 +59,7 @@ affinity: {}
 monitoring:
   enabled: false
   engine: prometheus # or victoriametrics
+  userRequestSeriesTTL: 24h
   alerts:
     enabled: true
     authInfrastructureFailuresPerMinuteThreshold: 10

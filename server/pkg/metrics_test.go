@@ -73,6 +73,65 @@ func TestMetricsHandler(t *testing.T) {
 	require.True(t, strings.Contains(body, `yt_task_proxy_ytsaurus_request_duration_seconds_count{request="list_operations"} 1`))
 }
 
+func TestUserRequestSeriesExpiry(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	metrics := NewMetrics(registry)
+	allowed := authPermissionResult{login: "alice", reason: authReasonAuthorized}
+	denied := authPermissionResult{login: "alice", reason: authReasonPermissionDenied}
+	metrics.observeUserRequest(allowed, authCacheHit)
+	metrics.observeUserRequest(denied, authCacheMiss)
+
+	cutoff := time.Now().Add(-time.Hour)
+	for series := range metrics.userRequestsLastSeen {
+		metrics.userRequestsLastSeen[series] = cutoff
+	}
+
+	// Requests refresh only the series for the observed cache status and outcome.
+	metrics.observeUserRequest(allowed, authCacheHit)
+	metrics.expireUserRequestSeries(cutoff)
+
+	scrape := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/metrics/prometheus", nil)
+		rec := httptest.NewRecorder()
+		NewMetricsHandler(registry).ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	const allowedSample = `yt_task_proxy_user_requests_total{auth_result="allowed",cache="hit",user="alice"}`
+	const deniedSample = `yt_task_proxy_user_requests_total{auth_result="permission_denied",cache="miss",user="alice"}`
+	body := scrape()
+	require.Contains(t, body, allowedSample+" 2\n")
+	require.NotContains(t, body, deniedSample)
+	require.Len(t, metrics.userRequestsLastSeen, 1)
+
+	metrics.observeUserRequest(denied, authCacheMiss)
+	body = scrape()
+	require.Contains(t, body, allowedSample+" 2\n")
+	require.Contains(t, body, deniedSample+" 1\n")
+}
+
+func TestUserRequestSeriesCleanupDuringIdle(t *testing.T) {
+	metrics := NewMetrics(prometheus.NewRegistry())
+	metrics.observeUserRequest(authPermissionResult{login: "alice", reason: authReasonAuthorized}, authCacheHit)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		metrics.RunUserRequestSeriesCleanup(ctx, 10*time.Millisecond)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	require.Eventually(t, func() bool {
+		metrics.userRequestsMu.Lock()
+		defer metrics.userRequestsMu.Unlock()
+		return len(metrics.userRequestsLastSeen) == 0
+	}, time.Second, 5*time.Millisecond)
+}
+
 func TestObserveAuthFailureInfrastructureClassification(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
