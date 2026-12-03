@@ -55,6 +55,19 @@ The annotation can also override request timeouts for every service in that oper
 
 The Helm defaults are 2 seconds for connecting to a job, 15 seconds for a complete response, and 300 seconds for a stream idle period. Configure them through `timeouts.connectTimeoutSeconds`, `timeouts.routeTimeoutSeconds`, and `timeouts.streamIdleTimeoutSeconds`.
 
+## Authorization and YT request timeouts
+
+| Helm value | Server flag | Default | Scope |
+| --- | --- | --- | --- |
+| `timeouts.authCheckTimeout` | `-auth-check-timeout` | `800ms` | Entire Envoy `ext_authz` check. |
+| `timeouts.ytLightRequestTimeout` | `-yt-light-request-timeout` | `10s` | One light YT SDK call, including retries and backoff, for both service and user clients. |
+
+Use positive Go durations with units, such as `800ms` or `2.5s`. With
+`helm upgrade --reuse-values`, missing settings use the defaults.
+
+On a cache miss, `WhoAmI` and `CheckOperationPermission` share the same Envoy
+authorization deadline. The server logs both configured values at startup.
+
 ## Development
 
 Install chart to cluster from local directory using:
@@ -65,3 +78,14 @@ helm install task-proxy \
     -f values.yaml \
     ./chart
 ```
+
+Run all Go tests (including startup validation and delayed HTTP checks for both YT clients) with `make test`. With Helm installed, this also runs chart regressions for default/custom values and upgrades reusing old values; CI installs Helm for these checks. The optional Envoy integration test requires Docker Desktop or Colima with `host.docker.internal` support and a local Envoy image:
+
+```sh
+docker pull envoyproxy/envoy:v1.36-latest
+cd server
+TASK_PROXY_ENVOY_IMAGE=envoyproxy/envoy:v1.36-latest \
+  go test ./pkg -run '^TestEnvoyAuthorizationTimeout$' -v -count=1
+```
+
+It publishes generated snapshots over xDS, reads back the active timeout from Envoy's `config_dump`, and exercises the real authorization handler against a delayed local YT stub. It verifies the old 800ms deadline, acceptance of a 1s response with a 2s budget, cache population, and failure after the new deadline. It creates and removes its own local container and does not contact a YT cluster.
