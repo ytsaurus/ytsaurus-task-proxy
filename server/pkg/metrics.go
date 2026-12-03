@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -21,9 +20,7 @@ import (
 
 type Metrics struct {
 	userRequestsEnabled      atomic.Bool
-	userRequestsMu           sync.Mutex
-	userRequestsLastSeen     map[userRequestSeries]time.Time
-	userRequests             *prometheus.CounterVec
+	userRequests             *userRequestCollector
 	authSuccesses            *prometheus.CounterVec
 	authFailures             *prometheus.CounterVec
 	authErrors               *prometheus.CounterVec
@@ -39,12 +36,6 @@ type Metrics struct {
 	discoveryInfraErrors     *prometheus.CounterVec
 	ytRequestError           *prometheus.CounterVec
 	ytRequestDuration        *prometheus.HistogramVec
-}
-
-type userRequestSeries struct {
-	user       string
-	cache      authCacheStatus
-	authResult string
 }
 
 const (
@@ -72,14 +63,7 @@ const (
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	m := &Metrics{
-		userRequestsLastSeen: make(map[userRequestSeries]time.Time),
-		userRequests: prometheus.NewCounterVec(
-			prometheus.CounterOpts{
-				Name: "yt_task_proxy_user_requests_total",
-				Help: "Task Proxy authorization requests by authenticated YTsaurus user, cache status, and authorization result.",
-			},
-			[]string{"user", "cache", "auth_result"},
-		),
+		userRequests: newUserRequestCollector(),
 		authSuccesses: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "yt_task_proxy_auth_success_total",
@@ -219,13 +203,7 @@ func (m *Metrics) observeUserRequest(result authPermissionResult, cacheStatus au
 	if result.allowed() {
 		reason = "allowed"
 	}
-	series := userRequestSeries{user: result.login, cache: cacheStatus, authResult: reason}
-
-	// Keep increments and deletion of the corresponding CounterVec entry serialized.
-	m.userRequestsMu.Lock()
-	defer m.userRequestsMu.Unlock()
-	m.userRequests.WithLabelValues(series.user, string(series.cache), series.authResult).Inc()
-	m.userRequestsLastSeen[series] = time.Now()
+	m.userRequests.observe(userRequestLabels{user: result.login, cache: cacheStatus, authResult: reason})
 }
 
 // RunUserRequestSeriesCleanup removes idle user-request series until ctx is canceled.
@@ -239,19 +217,7 @@ func (m *Metrics) RunUserRequestSeriesCleanup(ctx context.Context, ttl time.Dura
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			m.expireUserRequestSeries(now.Add(-ttl))
-		}
-	}
-}
-
-func (m *Metrics) expireUserRequestSeries(cutoff time.Time) {
-	m.userRequestsMu.Lock()
-	defer m.userRequestsMu.Unlock()
-
-	for series, lastSeen := range m.userRequestsLastSeen {
-		if !lastSeen.After(cutoff) {
-			m.userRequests.DeleteLabelValues(series.user, string(series.cache), series.authResult)
-			delete(m.userRequestsLastSeen, series)
+			m.userRequests.expire(now.Add(-ttl))
 		}
 	}
 }

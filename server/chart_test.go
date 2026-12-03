@@ -19,19 +19,30 @@ func TestChartUserRequestMetricsOptIn(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name   string
-		values []string
-		want   bool
+		name    string
+		values  []string
+		wantTTL string
 	}{
 		{name: "defaults"},
+		{name: "pinned older server image", values: []string{"--set-string", "server.image.tag=0.6.0"}},
+		{name: "string opt-out with pinned older server image", values: []string{"--set-string", "monitoring.userRequestMetricsEnabled=false,server.image.tag=0.6.0"}},
 		{name: "scraping enabled", values: []string{"--set", "monitoring.enabled=true"}},
-		{name: "per-user opt-in", values: []string{"--set", "monitoring.userRequestMetricsEnabled=true"}, want: true},
+		{name: "per-user opt-in", values: []string{"--set", "monitoring.userRequestMetricsEnabled=true"}, wantTTL: "24h"},
+		{name: "string per-user opt-in", values: []string{"--set-string", "monitoring.userRequestMetricsEnabled=true"}, wantTTL: "24h"},
+		{name: "custom TTL", values: []string{"--set", "monitoring.userRequestMetricsEnabled=true,monitoring.userRequestSeriesTTL=2h"}, wantTTL: "2h"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{"template", "test", "../chart", "--show-only", "templates/deployment.yaml"}
 			out, err := exec.Command(helm, append(args, tc.values...)...).CombinedOutput()
 			require.NoError(t, err, "%s", out)
-			require.Equal(t, tc.want, strings.Contains(string(out), "-user-request-metrics-enabled=true"))
+			deployment := string(out)
+			if tc.wantTTL == "" {
+				require.NotContains(t, deployment, "-user-request-metrics-enabled")
+				require.NotContains(t, deployment, "-user-request-series-ttl")
+			} else {
+				require.Contains(t, deployment, `"-user-request-metrics-enabled=true"`)
+				require.Contains(t, deployment, `"-user-request-series-ttl=`+tc.wantTTL+`"`)
+			}
 		})
 	}
 }

@@ -63,11 +63,11 @@ spec:
         {{- if hasKey .Values.timeouts "ytLightRequestTimeout" }}
         - "-yt-light-request-timeout={{ .Values.timeouts.ytLightRequestTimeout }}"
         {{- end }}
-        {{- if .Values.monitoring.userRequestMetricsEnabled }}
-        - "-user-request-metrics-enabled={{ .Values.monitoring.userRequestMetricsEnabled }}"
-        {{- end }}
+        {{- if eq (toString .Values.monitoring.userRequestMetricsEnabled) "true" }}
+        - "-user-request-metrics-enabled=true"
         {{- if hasKey .Values.monitoring "userRequestSeriesTTL" }}
         - "-user-request-series-ttl={{ .Values.monitoring.userRequestSeriesTTL }}"
+        {{- end }}
         {{- end }}
         - "-auth-enabled={{ .Values.auth.enabled }}"
         - "-auth-cookie-name={{ .Values.auth.cookieName }}"

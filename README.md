@@ -107,10 +107,12 @@ request or handshake.
   decision retains its outcome. Background cache refreshes are excluded from
   this counter.
 
-Each replica removes a series after 24 hours without a request for that label
-combination. Set `monitoring.userRequestSeriesTTL` in Helm or
-`-user-request-series-ttl` on the server to change the idle TTL. Use a positive
-Go duration longer than the scrape interval and the query windows used for
+Each replica periodically removes series that have had no requests for at
+least 24 hours. The number of retained series depends on the number of
+distinct label combinations seen within that window. Set
+`monitoring.userRequestSeriesTTL` in Helm or `-user-request-series-ttl` on the
+server to change the idle TTL. Use a positive Go duration longer than the
+scrape interval and the query windows used for
 `rate` and `increase`. The first request after removal creates a counter
 starting at one. Previously scraped samples remain in the monitoring backend
 according to its retention policy.

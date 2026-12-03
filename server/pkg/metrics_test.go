@@ -84,13 +84,14 @@ func TestUserRequestSeriesExpiry(t *testing.T) {
 	metrics.observeUserRequest(denied, authCacheMiss)
 
 	cutoff := time.Now().Add(-time.Hour)
-	for series := range metrics.userRequestsLastSeen {
-		metrics.userRequestsLastSeen[series] = cutoff
-	}
+	metrics.userRequests.series.Range(func(_, value any) bool {
+		value.(*userRequestSeries).lastSeen = cutoff
+		return true
+	})
 
 	// Requests refresh only the series for the observed cache status and outcome.
 	metrics.observeUserRequest(allowed, authCacheHit)
-	metrics.expireUserRequestSeries(cutoff)
+	metrics.userRequests.expire(cutoff)
 
 	scrape := func() string {
 		req := httptest.NewRequest(http.MethodGet, "/metrics/prometheus", nil)
@@ -104,7 +105,10 @@ func TestUserRequestSeriesExpiry(t *testing.T) {
 	body := scrape()
 	require.Contains(t, body, allowedSample+" 2\n")
 	require.NotContains(t, body, deniedSample)
-	require.Len(t, metrics.userRequestsLastSeen, 1)
+	_, expiredSeriesExists := metrics.userRequests.series.Load(userRequestLabels{
+		user: "alice", cache: authCacheMiss, authResult: authReasonPermissionDenied,
+	})
+	require.False(t, expiredSeriesExists)
 
 	metrics.observeUserRequest(denied, authCacheMiss)
 	body = scrape()
@@ -129,9 +133,10 @@ func TestUserRequestSeriesCleanupDuringIdle(t *testing.T) {
 	}()
 
 	require.Eventually(t, func() bool {
-		metrics.userRequestsMu.Lock()
-		defer metrics.userRequestsMu.Unlock()
-		return len(metrics.userRequestsLastSeen) == 0
+		_, found := metrics.userRequests.series.Load(userRequestLabels{
+			user: "alice", cache: authCacheHit, authResult: "allowed",
+		})
+		return !found
 	}, time.Second, 5*time.Millisecond)
 }
 
