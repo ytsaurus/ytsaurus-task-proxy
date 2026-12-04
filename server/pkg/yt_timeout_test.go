@@ -89,13 +89,13 @@ func TestAuthorizationYTClientTimeouts(t *testing.T) {
 			auth := CreateAuthServer(client, proxy, timeout, &SimpleLogger{}, "", AuthCacheConfig{})
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			allowed, err := auth.checkOperationPermission(ctx, "1-2-3-4", map[string]string{"authorization": "OAuth test-token"})
+			result, _, err := auth.checkOperationPermission(ctx, "1-2-3-4", map[string]string{"authorization": "OAuth test-token"})
 			if stalledPath == "" {
 				require.NoError(t, err)
-				require.True(t, allowed)
+				require.True(t, result.allowed())
 			} else {
 				require.ErrorIs(t, err, context.DeadlineExceeded)
-				require.False(t, allowed)
+				require.False(t, result.allowed())
 				require.NoError(t, ctx.Err(), "configured SDK timeout must apply to both clients")
 			}
 		})

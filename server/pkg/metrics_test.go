@@ -19,11 +19,14 @@ import (
 func TestMetricsHandler(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
+	metrics.EnableUserRequestMetrics(0)
 
 	metrics.ObserveAuthSuccess(authReasonAuthorized)
 	metrics.ObserveAuthFailure(authReasonPermissionDenied, nil)
 	metrics.ObserveAuthYTError("permission_check", context.DeadlineExceeded)
 	metrics.ObserveAuthFailure(authReasonTaskLookup, nil)
+	metrics.observeUserRequest(authPermissionResult{login: "alice", reason: authReasonAuthorized}, authCacheHit)
+	metrics.observeUserRequest(authPermissionResult{login: "alice", reason: authReasonAuthorized}, authCacheHit)
 	metrics.ObserveAuthCacheHit()
 	metrics.ObserveAuthCacheMiss()
 	metrics.IncAuthCacheEntries()
@@ -45,6 +48,8 @@ func TestMetricsHandler(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	body := rec.Body.String()
+	require.NotContains(t, body, "yt_task_proxy_user_requests_overflow_total")
+	require.Contains(t, body, `yt_task_proxy_user_requests_total{auth_result="allowed",cache="hit",user="alice"} 2`)
 	require.True(t, strings.Contains(body, `yt_task_proxy_auth_success_total{reason="authorized"} 1`))
 	require.True(t, strings.Contains(body, `yt_task_proxy_auth_failed_total{reason="permission_denied"} 1`))
 	require.True(t, strings.Contains(body, `yt_task_proxy_auth_failed_total{reason="infra_context_deadline_exceeded"} 1`))
@@ -68,6 +73,72 @@ func TestMetricsHandler(t *testing.T) {
 	require.True(t, strings.Contains(body, `yt_task_proxy_ytsaurus_request_duration_seconds_count{request="whoami"} 1`))
 	require.True(t, strings.Contains(body, `yt_task_proxy_ytsaurus_request_duration_seconds_bucket{request="list_operations",le="0.3"} 1`))
 	require.True(t, strings.Contains(body, `yt_task_proxy_ytsaurus_request_duration_seconds_count{request="list_operations"} 1`))
+}
+
+func TestUserRequestSeriesExpiry(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	metrics := NewMetrics(registry)
+	metrics.EnableUserRequestMetrics(0)
+	allowed := authPermissionResult{login: "alice", reason: authReasonAuthorized}
+	denied := authPermissionResult{login: "alice", reason: authReasonPermissionDenied}
+	metrics.observeUserRequest(allowed, authCacheHit)
+	metrics.observeUserRequest(denied, authCacheMiss)
+
+	cutoff := time.Now().Add(-time.Hour)
+	metrics.userRequests.series.Range(func(_, value any) bool {
+		value.(*userRequestSeries).lastSeen = cutoff
+		return true
+	})
+
+	// Requests refresh only the series for the observed cache status and outcome.
+	metrics.observeUserRequest(allowed, authCacheHit)
+	metrics.userRequests.expire(cutoff)
+
+	scrape := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/metrics/prometheus", nil)
+		rec := httptest.NewRecorder()
+		NewMetricsHandler(registry).ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	const allowedSample = `yt_task_proxy_user_requests_total{auth_result="allowed",cache="hit",user="alice"}`
+	const deniedSample = `yt_task_proxy_user_requests_total{auth_result="permission_denied",cache="miss",user="alice"}`
+	body := scrape()
+	require.Contains(t, body, allowedSample+" 2\n")
+	require.NotContains(t, body, deniedSample)
+	_, expiredSeriesExists := metrics.userRequests.series.Load(userRequestLabels{
+		user: "alice", cache: authCacheMiss, authResult: authReasonPermissionDenied,
+	})
+	require.False(t, expiredSeriesExists)
+
+	metrics.observeUserRequest(denied, authCacheMiss)
+	body = scrape()
+	require.Contains(t, body, allowedSample+" 2\n")
+	require.Contains(t, body, deniedSample+" 1\n")
+}
+
+func TestUserRequestSeriesCleanupDuringIdle(t *testing.T) {
+	metrics := NewMetrics(prometheus.NewRegistry())
+	metrics.EnableUserRequestMetrics(0)
+	metrics.observeUserRequest(authPermissionResult{login: "alice", reason: authReasonAuthorized}, authCacheHit)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		metrics.RunUserRequestSeriesCleanup(ctx, 10*time.Millisecond)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	require.Eventually(t, func() bool {
+		_, found := metrics.userRequests.series.Load(userRequestLabels{
+			user: "alice", cache: authCacheHit, authResult: "allowed",
+		})
+		return !found
+	}, time.Second, 5*time.Millisecond)
 }
 
 func TestObserveAuthFailureInfrastructureClassification(t *testing.T) {

@@ -68,7 +68,111 @@ Use positive Go durations with units, such as `800ms` or `2.5s`. With
 On a cache miss, `WhoAmI` and `CheckOperationPermission` share the same Envoy
 authorization deadline. The server logs both configured values at startup.
 
+## Monitoring requests by user
+
+Per-user request metrics are off by default. To expose
+`yt_task_proxy_user_requests_total{user,cache,auth_result}` on
+`/metrics/prometheus`, set `monitoring.userRequestMetricsEnabled: true` in Helm
+or pass `-user-request-metrics-enabled` to the server. With
+`monitoring.enabled: true`, the Helm chart configures scraping for server and
+Envoy metrics through the internal `<release>-metrics` service. Run one Task
+Proxy release per namespace.
+The `job` label keeps the release name and the `service` label uses the new
+service name. Update custom scrape targets and queries that filter on the old
+service name.
+
+Before enabling per-user metrics, restrict access to TCP port 9102 on Task Proxy
+Pods to trusted scrapers and restrict access to the monitoring backend. The
+metrics endpoint accepts unauthenticated requests on the Pod IP. For Kubernetes
+workloads, use an ingress NetworkPolicy supported by your network plugin. Allow
+TCP 9102 from the scraper Pods, preserve ingress needed on other ports, and
+check that other policies selecting Task Proxy Pods grant no broader access to
+TCP 9102. [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/#the-two-sorts-of-pod-isolation)
+
+The counter increments once for each authorization request with a verified
+YTsaurus login, including requests denied by the operation permission check.
+Requests that bypass authorization or fail before a login is known are excluded.
+For gRPC streams and WebSockets, the counter measures authorization of the
+request or handshake.
+
+- `user` is the verified YTsaurus login.
+- `cache` describes the operation permission cache. It is `hit` when a valid
+  entry is available on the initial lookup, `miss` when there is no valid
+  entry on that lookup (including requests waiting for an in-flight check),
+  or `disabled` when the cache is off.
+- `auth_result` is the final authorization outcome. The current outcomes are
+  `allowed`, `permission_denied` for an operation ACL denial,
+  `invalid_operation_id`, and the existing `infra_*` failure reasons such as
+  `infra_context_deadline_exceeded` and `infra_grpc_unavailable`. A cached
+  decision retains its outcome. Background cache refreshes are excluded from
+  this counter.
+
+Each replica periodically removes series that have had no requests for at
+least 24 hours. The number of retained series depends on the number of
+distinct label combinations seen within that window. Set
+`monitoring.userRequestSeriesTTL` in Helm or `-user-request-series-ttl` on the
+server to change the idle TTL. Use a positive Go duration longer than the
+scrape interval and the query windows used for
+`rate` and `increase`. The first request after removal creates a counter
+starting at one. Previously scraped samples remain in the monitoring backend
+according to its retention policy.
+
+Set `monitoring.userRequestMaxUsers` in Helm or `-user-request-max-users` on
+the server to cap the number of distinct logins tracked by each replica.
+The default of `0` tracks all verified logins. A tracked login keeps all
+its cache and outcome series and frees its slot when its last series expires.
+Each scrape exports at most the configured number of logins. A login admitted
+during a full scrape can appear in the next scrape.
+At capacity, requests from other verified logins increment
+`yt_task_proxy_user_requests_overflow_total` without creating per-user
+series. The limit affects metric collection only.
+
+When rate limiting is added, a rejected request can use
+`auth_result="rate_limited"` in the same counter. The `cache` label will still
+describe the ACL lookup.
+
+Use these PromQL expressions for a single user. Filter by deployment labels
+such as `namespace` and `job` when sharing a monitoring backend.
+
+```promql
+# Graph the user's average RPS over the last 5 minutes.
+sum by (user) (rate(yt_task_proxy_user_requests_total{user="alice"}[5m]))
+
+# Estimate the user's total requests over the last hour.
+sum by (user) (increase(yt_task_proxy_user_requests_total{user="alice"}[1h]))
+
+# Break down the user's requests by cache status over the last hour.
+sum by (cache) (increase(yt_task_proxy_user_requests_total{user="alice"}[1h]))
+
+# Break down the user's denied and failed requests by cache status and result.
+sum by (cache, auth_result) (increase(yt_task_proxy_user_requests_total{user="alice",auth_result!="allowed"}[1h]))
+```
+
+Calculate `rate` or `increase` for each series before summing across replicas
+so that Prometheus can account for counter resets. `increase` extrapolates
+between scrapes and may return a fractional count. For each new series,
+Prometheus uses the first scrape as the starting value and calculates changes
+from subsequent samples. For example, if the first denial creates a series and
+every scrape reads `1`, the counter still shows one denial, but `increase`
+reports zero. This applies per replica and combination of labels.
+
+Example Prometheus alerting rule for sustained load from one user:
+
+```yaml
+groups:
+  - name: task-proxy-user-requests
+    rules:
+      - alert: TaskProxyHighUserRPS
+        expr: sum by (user) (rate(yt_task_proxy_user_requests_total{user="alice"}[5m])) > 100
+        for: 10m
+        annotations:
+          summary: "Task Proxy request rate for {{ $labels.user }} exceeds 100 RPS"
+```
+
 ## Development
+
+Run the PromQL checks for newly observed user request series with
+`promtool test rules tests/promql/user_requests_test.yaml`.
 
 Install chart to cluster from local directory using:
 

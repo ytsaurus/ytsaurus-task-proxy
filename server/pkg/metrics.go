@@ -18,6 +18,7 @@ import (
 )
 
 type Metrics struct {
+	userRequests             *userRequestCollector
 	authSuccesses            *prometheus.CounterVec
 	authFailures             *prometheus.CounterVec
 	authErrors               *prometheus.CounterVec
@@ -60,6 +61,7 @@ const (
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	m := &Metrics{
+		userRequests: newUserRequestCollector(),
 		authSuccesses: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "yt_task_proxy_auth_success_total",
@@ -164,6 +166,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	}
 
 	registerer.MustRegister(
+		m.userRequests,
 		m.authSuccesses,
 		m.authFailures,
 		m.authErrors,
@@ -184,21 +187,58 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	return m
 }
 
+// EnableUserRequestMetrics enables collection of request metrics with user labels.
+// A maxUsers of zero keeps per-user detail for all verified logins.
+func (m *Metrics) EnableUserRequestMetrics(maxUsers int) {
+	m.userRequests.enable(maxUsers)
+}
+
+// observeUserRequest counts requests with a verified YTsaurus login when enabled.
+func (m *Metrics) observeUserRequest(result authPermissionResult, cacheStatus authCacheStatus) {
+	if result.login == "" {
+		return
+	}
+	reason := result.reason
+	if result.allowed() {
+		reason = "allowed"
+	}
+	m.userRequests.observe(userRequestLabels{user: result.login, cache: cacheStatus, authResult: reason})
+}
+
+// RunUserRequestSeriesCleanup removes idle user-request series until ctx is canceled.
+// The TTL must be positive.
+func (m *Metrics) RunUserRequestSeriesCleanup(ctx context.Context, ttl time.Duration) {
+	ticker := time.NewTicker(min(ttl, time.Minute))
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			m.userRequests.expire(now.Add(-ttl))
+		}
+	}
+}
+
 func (m *Metrics) ObserveAuthSuccess(reason string) {
 	m.authSuccesses.WithLabelValues(reason).Inc()
 }
 
 func (m *Metrics) ObserveAuthFailure(reason string, err error) string {
-	m.authErrors.WithLabelValues(reason).Inc()
-
 	if err == nil {
+		m.authErrors.WithLabelValues(reason).Inc()
 		m.authFailures.WithLabelValues(reason).Inc()
 		return reason
 	}
 
 	kind, grpcCode := classifyInfrastructureError(err)
-	m.authInfrastructureErrors.WithLabelValues(reason, kind, grpcCode).Inc()
+	return m.observeAuthInfrastructureFailure(reason, kind, grpcCode)
+}
 
+func (m *Metrics) observeAuthInfrastructureFailure(stage, kind, grpcCode string) string {
+	m.authErrors.WithLabelValues(stage).Inc()
+	m.authInfrastructureErrors.WithLabelValues(stage, kind, grpcCode).Inc()
 	failureReason := infrastructureAuthReason(kind)
 	m.authFailures.WithLabelValues(failureReason).Inc()
 	return failureReason
@@ -215,8 +255,18 @@ func (m *Metrics) ObserveYTDuration(request string, duration time.Duration) {
 }
 
 func (m *Metrics) ObserveAuthYTError(stage string, err error) string {
-	m.ObserveYTError(stage, err)
-	return m.ObserveAuthFailure(stage, err)
+	if err == nil {
+		m.ObserveYTError(stage, nil)
+		return m.ObserveAuthFailure(stage, nil)
+	}
+	kind, grpcCode := classifyInfrastructureError(err)
+	m.observeAuthYTInfrastructureError(stage, kind, grpcCode)
+	return infrastructureAuthReason(kind)
+}
+
+func (m *Metrics) observeAuthYTInfrastructureError(stage, kind, grpcCode string) {
+	m.ytRequestError.WithLabelValues(stage, kind, grpcCode).Inc()
+	m.observeAuthInfrastructureFailure(stage, kind, grpcCode)
 }
 
 func (m *Metrics) ObserveAuthCacheHit() {

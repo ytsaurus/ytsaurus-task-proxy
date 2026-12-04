@@ -39,6 +39,9 @@ func main() {
 		streamIdleTimeoutSeconds int
 		authCheckTimeout         time.Duration
 		ytLightRequestTimeout    time.Duration
+		userMetricsEnabled       bool
+		userRequestMaxUsers      int
+		userRequestSeriesTTL     time.Duration
 	}
 	flag.StringVar(&args.ytProxy, "yt-proxy", "", "YT proxy host")
 	flag.StringVar(&args.ytTokenPath, "yt-token-path", "", "YT token path")
@@ -57,6 +60,9 @@ func main() {
 	flag.IntVar(&args.streamIdleTimeoutSeconds, "stream-idle-timeout-seconds", int(defaultTimeoutConfig.StreamIdleTimeout/time.Second), "maximum idle time in seconds for an upstream request or response stream (0 disables the timeout)")
 	flag.DurationVar(&args.authCheckTimeout, "auth-check-timeout", defaultTimeoutConfig.AuthCheckTimeout, "maximum time for the complete Envoy authorization check; positive duration with units (e.g. 800ms, 2s)")
 	flag.DurationVar(&args.ytLightRequestTimeout, "yt-light-request-timeout", pkg.DefaultYTLightRequestTimeout, "maximum time for one light YT SDK call including retries and backoffs; positive duration with units (e.g. 10s)")
+	flag.BoolVar(&args.userMetricsEnabled, "user-request-metrics-enabled", false, "collect and expose request metrics with verified YTsaurus logins")
+	flag.IntVar(&args.userRequestMaxUsers, "user-request-max-users", 0, "maximum number of distinct users in per-user request metrics per replica (0 means unlimited)")
+	flag.DurationVar(&args.userRequestSeriesTTL, "user-request-series-ttl", 24*time.Hour, "idle TTL for per-user request metric series; positive duration with units (e.g. 24h)")
 	flag.Parse()
 
 	if args.ytProxy == "" {
@@ -110,7 +116,14 @@ func main() {
 	if args.ytLightRequestTimeout <= 0 {
 		log.Fatal("yt-light-request-timeout must be positive (use a duration with units, e.g. 10s)")
 	}
+	if args.userRequestSeriesTTL <= 0 {
+		log.Fatal("user-request-series-ttl must be positive (use a duration with units, e.g. 24h)")
+	}
+	if args.userRequestMaxUsers < 0 {
+		log.Fatal("user-request-max-users must be non-negative")
+	}
 	log.Printf("configured timeouts: auth-check-timeout=%s, yt-light-request-timeout=%s", timeoutConfig.AuthCheckTimeout, args.ytLightRequestTimeout)
+	log.Printf("configured user request metrics: user-request-metrics-enabled=%t, user-request-series-ttl=%s, user-request-max-users=%d", args.userMetricsEnabled, args.userRequestSeriesTTL, args.userRequestMaxUsers)
 
 	ytTokenBytes, err := os.ReadFile(args.ytTokenPath)
 	if err != nil {
@@ -146,6 +159,11 @@ func main() {
 	})
 
 	taskUpdater := pkg.CreateTaskUpdater(args.baseDomain, tls, args.authEnabled, timeoutConfig, authServer, taskDiscovery, cache)
+
+	if args.userMetricsEnabled {
+		pkg.DefaultMetrics().EnableUserRequestMetrics(args.userRequestMaxUsers)
+		go pkg.DefaultMetrics().RunUserRequestSeriesCleanup(ctx, args.userRequestSeriesTTL)
+	}
 
 	go func() {
 		if err := pkg.ServeMetrics(pkg.DefaultGatherer()); err != nil {

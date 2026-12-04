@@ -63,6 +63,16 @@ spec:
         {{- if hasKey .Values.timeouts "ytLightRequestTimeout" }}
         - "-yt-light-request-timeout={{ .Values.timeouts.ytLightRequestTimeout }}"
         {{- end }}
+        {{- if eq (toString .Values.monitoring.userRequestMetricsEnabled) "true" }}
+        - "-user-request-metrics-enabled=true"
+        {{- if hasKey .Values.monitoring "userRequestSeriesTTL" }}
+        - "-user-request-series-ttl={{ .Values.monitoring.userRequestSeriesTTL }}"
+        {{- end }}
+        {{- /* Match the zero spellings accepted by Go's integer flag parser. */}}
+        {{- if and (hasKey .Values.monitoring "userRequestMaxUsers") (not (regexMatch "^[+-]?(0(_?0)*|0[xXoObB](_?0)+)$" (toString .Values.monitoring.userRequestMaxUsers))) }}
+        - "-user-request-max-users={{ .Values.monitoring.userRequestMaxUsers }}"
+        {{- end }}
+        {{- end }}
         - "-auth-enabled={{ .Values.auth.enabled }}"
         - "-auth-cookie-name={{ .Values.auth.cookieName }}"
         - "-auth-cache-enabled={{ .Values.auth.cache.enabled }}"

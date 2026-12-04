@@ -12,6 +12,52 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestChartUserRequestMetricsOptIn(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("Helm is required for chart regression tests")
+	}
+
+	for _, tc := range []struct {
+		name    string
+		values  []string
+		wantTTL string
+		wantMax string
+	}{
+		{name: "defaults"},
+		{name: "pinned older server image", values: []string{"--set-string", "server.image.tag=0.6.0"}},
+		{name: "string opt-out with pinned older server image", values: []string{"--set-string", "monitoring.userRequestMetricsEnabled=false,server.image.tag=0.6.0"}},
+		{name: "scraping enabled", values: []string{"--set", "monitoring.enabled=true"}},
+		{name: "per-user opt-in", values: []string{"--set", "monitoring.userRequestMetricsEnabled=true"}, wantTTL: "24h"},
+		{name: "string per-user opt-in", values: []string{"--set-string", "monitoring.userRequestMetricsEnabled=true"}, wantTTL: "24h"},
+		{name: "custom TTL", values: []string{"--set", "monitoring.userRequestMetricsEnabled=true,monitoring.userRequestSeriesTTL=2h"}, wantTTL: "2h"},
+		{name: "user cap", values: []string{"--set", "monitoring.userRequestMetricsEnabled=true,monitoring.userRequestMaxUsers=25"}, wantTTL: "24h", wantMax: "25"},
+		{name: "string zero cap", values: []string{"--set-string", "monitoring.userRequestMetricsEnabled=true,monitoring.userRequestMaxUsers=0"}, wantTTL: "24h"},
+		{name: "zero cap with leading zero", values: []string{"--set-string", "monitoring.userRequestMetricsEnabled=true,monitoring.userRequestMaxUsers=00"}, wantTTL: "24h"},
+		{name: "zero cap with base prefix", values: []string{"--set-string", "monitoring.userRequestMetricsEnabled=true,monitoring.userRequestMaxUsers=0x0"}, wantTTL: "24h"},
+		{name: "cap configured with per-user metrics off", values: []string{"--set", "monitoring.userRequestMaxUsers=25"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"template", "test", "../chart", "--show-only", "templates/deployment.yaml"}
+			out, err := exec.Command(helm, append(args, tc.values...)...).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			deployment := string(out)
+			if tc.wantTTL == "" {
+				require.NotContains(t, deployment, "-user-request-metrics-enabled")
+				require.NotContains(t, deployment, "-user-request-series-ttl")
+			} else {
+				require.Contains(t, deployment, `"-user-request-metrics-enabled=true"`)
+				require.Contains(t, deployment, `"-user-request-series-ttl=`+tc.wantTTL+`"`)
+			}
+			if tc.wantMax == "" {
+				require.NotContains(t, deployment, "-user-request-max-users")
+			} else {
+				require.Contains(t, deployment, `"-user-request-max-users=`+tc.wantMax+`"`)
+			}
+		})
+	}
+}
+
 func TestChartTimeoutArguments(t *testing.T) {
 	helm, err := exec.LookPath("helm")
 	if err != nil {
