@@ -117,6 +117,16 @@ scrape interval and the query windows used for
 starting at one. Previously scraped samples remain in the monitoring backend
 according to its retention policy.
 
+Set `monitoring.userRequestMaxUsers` in Helm or `-user-request-max-users` on
+the server to cap the number of distinct logins tracked by each replica.
+The default of `0` tracks all verified logins. A tracked login keeps all
+its cache and outcome series and frees its slot when its last series expires.
+Each scrape exports at most the configured number of logins. A login admitted
+during a full scrape can appear in the next scrape.
+At capacity, requests from other verified logins increment
+`yt_task_proxy_user_requests_overflow_total` without creating per-user
+series. The limit affects metric collection only.
+
 When rate limiting is added, a rejected request can use
 `auth_result="rate_limited"` in the same counter. The `cache` label will still
 describe the ACL lookup.

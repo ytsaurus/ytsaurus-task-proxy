@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -19,7 +18,6 @@ import (
 )
 
 type Metrics struct {
-	userRequestsEnabled      atomic.Bool
 	userRequests             *userRequestCollector
 	authSuccesses            *prometheus.CounterVec
 	authFailures             *prometheus.CounterVec
@@ -190,13 +188,14 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 }
 
 // EnableUserRequestMetrics enables collection of request metrics with user labels.
-func (m *Metrics) EnableUserRequestMetrics() {
-	m.userRequestsEnabled.Store(true)
+// A maxUsers of zero keeps per-user detail for all verified logins.
+func (m *Metrics) EnableUserRequestMetrics(maxUsers int) {
+	m.userRequests.enable(maxUsers)
 }
 
 // observeUserRequest counts requests with a verified YTsaurus login when enabled.
 func (m *Metrics) observeUserRequest(result authPermissionResult, cacheStatus authCacheStatus) {
-	if !m.userRequestsEnabled.Load() || result.login == "" {
+	if result.login == "" {
 		return
 	}
 	reason := result.reason

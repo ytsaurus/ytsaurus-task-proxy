@@ -19,7 +19,7 @@ import (
 func TestMetricsHandler(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
-	metrics.EnableUserRequestMetrics()
+	metrics.EnableUserRequestMetrics(0)
 
 	metrics.ObserveAuthSuccess(authReasonAuthorized)
 	metrics.ObserveAuthFailure(authReasonPermissionDenied, nil)
@@ -48,6 +48,7 @@ func TestMetricsHandler(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	body := rec.Body.String()
+	require.NotContains(t, body, "yt_task_proxy_user_requests_overflow_total")
 	require.Contains(t, body, `yt_task_proxy_user_requests_total{auth_result="allowed",cache="hit",user="alice"} 2`)
 	require.True(t, strings.Contains(body, `yt_task_proxy_auth_success_total{reason="authorized"} 1`))
 	require.True(t, strings.Contains(body, `yt_task_proxy_auth_failed_total{reason="permission_denied"} 1`))
@@ -77,7 +78,7 @@ func TestMetricsHandler(t *testing.T) {
 func TestUserRequestSeriesExpiry(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
-	metrics.EnableUserRequestMetrics()
+	metrics.EnableUserRequestMetrics(0)
 	allowed := authPermissionResult{login: "alice", reason: authReasonAuthorized}
 	denied := authPermissionResult{login: "alice", reason: authReasonPermissionDenied}
 	metrics.observeUserRequest(allowed, authCacheHit)
@@ -118,7 +119,7 @@ func TestUserRequestSeriesExpiry(t *testing.T) {
 
 func TestUserRequestSeriesCleanupDuringIdle(t *testing.T) {
 	metrics := NewMetrics(prometheus.NewRegistry())
-	metrics.EnableUserRequestMetrics()
+	metrics.EnableUserRequestMetrics(0)
 	metrics.observeUserRequest(authPermissionResult{login: "alice", reason: authReasonAuthorized}, authCacheHit)
 
 	ctx, cancel := context.WithCancel(t.Context())

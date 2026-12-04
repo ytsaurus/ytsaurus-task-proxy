@@ -45,6 +45,7 @@ func TestAuthCheckCountsAuthenticatedUserRequests(t *testing.T) {
 		name        string
 		cache       bool
 		userMetrics bool
+		maxUsers    int
 		whoamiCalls int32
 		wantSamples string
 	}{
@@ -61,6 +62,15 @@ yt_task_proxy_user_requests_total{auth_result="permission_denied",cache="disable
 yt_task_proxy_user_requests_total{auth_result="invalid_operation_id",cache="disabled",user="alice"} 2
 yt_task_proxy_user_requests_total{auth_result="infra_context_deadline_exceeded",cache="disabled",user="charlie"} 2
 yt_task_proxy_user_requests_total{auth_result="infra_grpc_unavailable",cache="disabled",user="diana"} 1
+`,
+		},
+		{
+			name:        "with per-user limit",
+			userMetrics: true,
+			maxUsers:    1,
+			whoamiCalls: 10,
+			wantSamples: `yt_task_proxy_user_requests_total{auth_result="allowed",cache="disabled",user="alice"} 2
+yt_task_proxy_user_requests_total{auth_result="invalid_operation_id",cache="disabled",user="alice"} 2
 `,
 		},
 		{
@@ -108,7 +118,7 @@ yt_task_proxy_user_requests_total{auth_result="infra_grpc_unavailable",cache="mi
 			auth := CreateAuthServer(userMetricsPermissionClient{}, strings.TrimPrefix(ytProxy.URL, "http://"), DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{Enabled: tc.cache})
 			auth.metrics = NewMetrics(registry)
 			if tc.userMetrics {
-				auth.metrics.EnableUserRequestMetrics()
+				auth.metrics.EnableUserRequestMetrics(tc.maxUsers)
 			}
 			auth.SetTasksData(map[string]Task{
 				"task":    {operationID: "1-2-3-4", service: "ui"},
@@ -164,6 +174,13 @@ yt_task_proxy_auth_success_total{reason="static_bypass"} 1
 ` + tc.wantSamples
 			}
 			require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(expected), "yt_task_proxy_user_requests_total"))
+			if tc.maxUsers > 0 {
+				require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(`
+# HELP yt_task_proxy_user_requests_overflow_total Task Proxy authorization requests aggregated without a user label because the per-replica user limit was reached.
+# TYPE yt_task_proxy_user_requests_overflow_total counter
+yt_task_proxy_user_requests_overflow_total 5
+`), "yt_task_proxy_user_requests_overflow_total"))
+			}
 		})
 	}
 }
