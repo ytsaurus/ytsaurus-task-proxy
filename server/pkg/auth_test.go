@@ -1,7 +1,12 @@
 package pkg
 
 import (
+	"context"
+	"net/http"
 	"testing"
+
+	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
+	"go.ytsaurus.tech/yt/go/yt"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -247,4 +252,63 @@ func TestFindTaskByRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCheckPathRoute(t *testing.T) {
+	server := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "yt-test-cookie", AuthCacheConfig{
+		Enabled: true, TTLSeconds: 60, Capacity: 10, MaxConcurrentBackendRequests: 1,
+	})
+	ctx := context.Background()
+	key := authCacheKey{
+		credentials: credentialsKey(&yt.TokenCredentials{Token: "test-token"}),
+		operationID: "1-2-3-4",
+	}
+	_, _, err := server.cache.GetOrLoad(ctx, key, func(context.Context) (authPermissionResult, error) {
+		return authPermissionResult{login: "test-user", reason: authReasonAuthorized}, nil
+	})
+	require.NoError(t, err)
+
+	headers := map[string]string{"authorization": "OAuth test-token"}
+	req := &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
+		ContextExtensions: map[string]string{pathOperationIDContextKey: key.operationID},
+		Request: &authv3.AttributeContext_Request{
+			Http: &authv3.AttributeContext_HttpRequest{
+				Host: "example.com", Path: "/tasks/alias/alias/worker/api/", Headers: headers,
+			},
+		},
+	}}
+
+	resp, err := server.Check(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, okResponse, resp)
+
+	headers[idRouterHeaderName] = "different-task"
+	resp, err = server.Check(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, okResponse, resp)
+
+	delete(headers, "authorization")
+	headers["cookie"] = "yt-test-cookie=test-cookie"
+	cookieKey := authCacheKey{
+		credentials: credentialsKey(&yt.CookieCredentials{Cookie: &http.Cookie{
+			Name: "yt-test-cookie", Value: "test-cookie",
+		}}),
+		operationID: key.operationID,
+	}
+	_, _, err = server.cache.GetOrLoad(ctx, cookieKey, func(context.Context) (authPermissionResult, error) {
+		return authPermissionResult{login: "test-user", reason: authReasonAuthorized}, nil
+	})
+	require.NoError(t, err)
+	resp, err = server.Check(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, deniedResponse, resp)
+
+	task := Task{operationID: key.operationID, taskName: "worker", service: "api"}
+	hash := task.Hash()
+	server.SetTasksData(map[string]Task{hash: task}, nil)
+	req.Attributes.ContextExtensions = nil
+	headers[idRouterHeaderName] = hash
+	resp, err = server.Check(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, okResponse, resp)
 }
