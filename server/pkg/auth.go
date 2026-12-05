@@ -73,7 +73,8 @@ func (s *authServer) Check(ctx context.Context, req *authv3.CheckRequest) (*auth
 	// Envoy supplies the operation ID from the matched path route. Client headers
 	// cannot change which operation is checked for that route.
 	operationID := req.GetAttributes().GetContextExtensions()[pathOperationIDContextKey]
-	if operationID == "" {
+	pathRoute := operationID != ""
+	if !pathRoute {
 		task, err := s.findTaskByRequest(host, headers)
 		if err != nil {
 			s.metrics.ObserveAuthFailure(authReasonTaskLookup, nil)
@@ -92,7 +93,7 @@ func (s *authServer) Check(ctx context.Context, req *authv3.CheckRequest) (*auth
 
 	s.logger.Debugf("auth for path %q, operation %q", path, operationID)
 
-	result, cacheStatus, err := s.checkOperationPermission(ctx, operationID, headers)
+	result, cacheStatus, err := s.checkOperationPermission(ctx, operationID, headers, !pathRoute)
 	// The upcoming rate limiter will run after the permission check. Record one
 	// final authorization outcome per request here, after both checks.
 	s.metrics.observeUserRequest(result, cacheStatus)
@@ -152,10 +153,10 @@ func (s *authServer) findTaskByRequest(host string, headers map[string]string) (
 	}
 }
 
-func (s *authServer) checkOperationPermission(ctx context.Context, operationID string, headers map[string]string) (authPermissionResult, authCacheStatus, error) {
-	userCredentials := s.getYTCredentialsFromHeaders(headers)
+func (s *authServer) checkOperationPermission(ctx context.Context, operationID string, headers map[string]string, allowCookie bool) (authPermissionResult, authCacheStatus, error) {
+	userCredentials := s.getYTCredentialsFromHeaders(headers, allowCookie)
 	if userCredentials == nil {
-		s.logger.Warnf("request without credentials, headers: %v", headers)
+		s.logger.Warnf("request without supported credentials")
 		s.metrics.ObserveAuthFailure(authReasonCredentials, nil)
 		return authPermissionResult{}, "", nil
 	}
@@ -231,7 +232,7 @@ func (s *authServer) checkOperationPermission(ctx context.Context, operationID s
 	return result, cacheStatus, nil
 }
 
-func (s *authServer) getYTCredentialsFromHeaders(headers map[string]string) ytsdk.Credentials {
+func (s *authServer) getYTCredentialsFromHeaders(headers map[string]string, allowCookie bool) ytsdk.Credentials {
 	if auth, ok := headers["authorization"]; ok {
 		parts := strings.Split(auth, " ")
 		if len(parts) != 2 {
@@ -252,6 +253,10 @@ func (s *authServer) getYTCredentialsFromHeaders(headers map[string]string) ytsd
 			s.logger.Warnf("unknown authorization header name %s", name)
 			return nil
 		}
+	}
+
+	if !allowCookie {
+		return nil
 	}
 
 	if cookiesStr, ok := headers["cookie"]; ok {

@@ -2,6 +2,7 @@ package pkg
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
@@ -254,7 +255,7 @@ func TestFindTaskByRequest(t *testing.T) {
 }
 
 func TestCheckPathRoute(t *testing.T) {
-	server := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{
+	server := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "yt-test-cookie", AuthCacheConfig{
 		Enabled: true, TTLSeconds: 60, Capacity: 10, MaxConcurrentBackendRequests: 1,
 	})
 	ctx := context.Background()
@@ -272,7 +273,7 @@ func TestCheckPathRoute(t *testing.T) {
 		ContextExtensions: map[string]string{pathOperationIDContextKey: key.operationID},
 		Request: &authv3.AttributeContext_Request{
 			Http: &authv3.AttributeContext_HttpRequest{
-				Host: "example.com", Path: "/tasks/alias/master/ui/", Headers: headers,
+				Host: "example.com", Path: "/tasks/alias/alias/worker/api/", Headers: headers,
 			},
 		},
 	}}
@@ -287,7 +288,27 @@ func TestCheckPathRoute(t *testing.T) {
 	require.Equal(t, okResponse, resp)
 
 	delete(headers, "authorization")
+	headers["cookie"] = "yt-test-cookie=test-cookie"
+	cookieKey := authCacheKey{
+		credentials: credentialsKey(&yt.CookieCredentials{Cookie: &http.Cookie{
+			Name: "yt-test-cookie", Value: "test-cookie",
+		}}),
+		operationID: key.operationID,
+	}
+	_, _, err = server.cache.GetOrLoad(ctx, cookieKey, func(context.Context) (authPermissionResult, error) {
+		return authPermissionResult{login: "test-user", reason: authReasonAuthorized}, nil
+	})
+	require.NoError(t, err)
 	resp, err = server.Check(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, deniedResponse, resp)
+
+	task := Task{operationID: key.operationID, taskName: "worker", service: "api"}
+	hash := task.Hash()
+	server.SetTasksData(map[string]Task{hash: task}, nil)
+	req.Attributes.ContextExtensions = nil
+	headers[idRouterHeaderName] = hash
+	resp, err = server.Check(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, okResponse, resp)
 }

@@ -78,13 +78,21 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 	var vhosts []*routev3.VirtualHost
 
 	var defaultVhostRoutes, pathRoutes []*routev3.Route
-	authority := &routev3.HeaderMatcher{
+	pathHeaders := []*routev3.HeaderMatcher{{
 		Name: ":authority",
 		HeaderMatchSpecifier: &routev3.HeaderMatcher_SafeRegexMatch{
 			SafeRegexMatch: &matcherv3.RegexMatcher{
-				Regex: "(?i)" + regexp.QuoteMeta(baseDomain) + "(:[0-9]+)?",
+				Regex: "(?i)(task-proxy\\.)?" + regexp.QuoteMeta(baseDomain) + "(:[0-9]+)?",
 			},
 		},
+	}}
+	// Explicit selectors belong to the header routes, even if they match no task.
+	for _, name := range []string{idRouterHeaderName, operationIDRouterHeaderName, operationAliasRouterHeaderName} {
+		pathHeaders = append(pathHeaders, &routev3.HeaderMatcher{
+			Name:                 name,
+			HeaderMatchSpecifier: &routev3.HeaderMatcher_PresentMatch{PresentMatch: true},
+			InvertMatch:          true,
+		})
 	}
 
 	for _, hash := range slices.Sorted(maps.Keys(hashToTask)) {
@@ -133,7 +141,7 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 			}},
 		})
 		for _, path := range taskRoutePaths(hash, task) {
-			pathRoutes = append(pathRoutes, makeTaskPathRoutes(path, task.operationID, authority, routeAction)...)
+			pathRoutes = append(pathRoutes, makeTaskPathRoutes(path, task.operationID, pathHeaders, routeAction)...)
 		}
 
 		// ... or by custom header(-s)
@@ -170,13 +178,6 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 		}
 	}
 
-	// Prefer a full operation/task/service path when its first segment is also a service hash.
-	sort.SliceStable(pathRoutes, func(i, j int) bool {
-		pathLength := func(route *routev3.Route) int {
-			return len(route.Match.GetPath()) + len(route.Match.GetPrefix())
-		}
-		return pathLength(pathRoutes[i]) > pathLength(pathRoutes[j])
-	})
 	defaultVhostRoutes = append(pathRoutes, defaultVhostRoutes...)
 	defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
 		Match: &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
@@ -321,14 +322,14 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 
 func taskRoutePaths(hash string, task Task) []string {
 	suffix := "/" + url.PathEscape(task.taskName) + "/" + url.PathEscape(task.service)
-	paths := []string{"/tasks/" + hash, "/tasks/" + task.operationID + suffix}
+	paths := []string{"/tasks/" + hash, "/tasks/id/" + task.operationID + suffix}
 	if task.operationAlias != "" {
-		paths = append(paths, "/tasks/"+url.PathEscape(task.operationAlias)+suffix)
+		paths = append(paths, "/tasks/alias/"+url.PathEscape(task.operationAlias)+suffix)
 	}
 	return paths
 }
 
-func makeTaskPathRoutes(path, operationID string, authority *routev3.HeaderMatcher, upstream *routev3.RouteAction) []*routev3.Route {
+func makeTaskPathRoutes(path, operationID string, headers []*routev3.HeaderMatcher, upstream *routev3.RouteAction) []*routev3.Route {
 	action := proto.CloneOf(upstream)
 	action.PrefixRewrite = "/"
 	config := map[string]*anypb.Any{
@@ -340,25 +341,28 @@ func makeTaskPathRoutes(path, operationID string, authority *routev3.HeaderMatch
 			},
 		}),
 	}
-	headers := []*routev3.HeaderMatcher{authority}
-	return []*routev3.Route{
-		{
-			Match: &routev3.RouteMatch{
-				PathSpecifier: &routev3.RouteMatch_Path{Path: path},
-				Headers:       headers,
-			},
-			Action:               &routev3.Route_Route{Route: action},
-			TypedPerFilterConfig: config,
-		},
-		{
-			Match: &routev3.RouteMatch{
-				PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: path + "/"},
-				Headers:       headers,
-			},
-			Action:               &routev3.Route_Route{Route: action},
-			TypedPerFilterConfig: config,
-		},
+	// Path routes share an origin. Prevent upstream documents from running as
+	// that origin and keep upstream cookies scoped to the subdomain routes.
+	exact := &routev3.Route{
+		Action:                  &routev3.Route_Route{Route: action},
+		TypedPerFilterConfig:    config,
+		RequestHeadersToRemove:  []string{"cookie"},
+		ResponseHeadersToRemove: []string{"set-cookie", "clear-site-data"},
+		ResponseHeadersToAdd: []*corev3.HeaderValueOption{{
+			Header:       &corev3.HeaderValue{Key: "content-security-policy", Value: "sandbox"},
+			AppendAction: corev3.HeaderValueOption_APPEND_IF_EXISTS_OR_ADD,
+		}},
 	}
+	prefix := proto.CloneOf(exact)
+	exact.Match = &routev3.RouteMatch{
+		PathSpecifier: &routev3.RouteMatch_Path{Path: path},
+		Headers:       headers,
+	}
+	prefix.Match = &routev3.RouteMatch{
+		PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: path + "/"},
+		Headers:       headers,
+	}
+	return []*routev3.Route{exact, prefix}
 }
 
 func makeCluster(name string, host string, port uint32, grpc bool, resolveDomain bool, connectTimeout time.Duration) *clusterv3.Cluster {
