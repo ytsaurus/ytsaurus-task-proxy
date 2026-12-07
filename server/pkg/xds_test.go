@@ -270,10 +270,6 @@ listener:
               responseHeadersToRemove:
               - set-cookie
               - clear-site-data
-              responseHeadersToAdd:
-              - header:
-                  key: content-security-policy
-                  value: sandbox
               typedPerFilterConfig:
                 envoy.filters.http.ext_authz:
                   '@type': type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute

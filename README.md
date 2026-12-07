@@ -36,8 +36,8 @@ forwards a bare selector, with or without a trailing slash, as `/`.
 
 Use path routes for APIs and task-specific subdomains for browser UIs such as
 Spark UI. Task proxy uses the authentication cookie for its permission check
-and strips cookies before forwarding requests and responses. Path routes sandbox
-browser documents because the hostname is shared across services.
+and strips cookies before forwarding requests and responses. Browser documents
+served by path on the same host and port share an origin across services.
 
 ## Annotating an operation
 

@@ -341,17 +341,12 @@ func makeTaskPathRoutes(path, operationID string, headers []*routev3.HeaderMatch
 			},
 		}),
 	}
-	// Path routes share an origin. Prevent upstream documents from running as
-	// that origin and keep upstream cookies scoped to the subdomain routes.
+	// Keep job cookies scoped to the subdomain routes.
 	exact := &routev3.Route{
 		Action:                  &routev3.Route_Route{Route: action},
 		TypedPerFilterConfig:    config,
 		RequestHeadersToRemove:  []string{"cookie"},
 		ResponseHeadersToRemove: []string{"set-cookie", "clear-site-data"},
-		ResponseHeadersToAdd: []*corev3.HeaderValueOption{{
-			Header:       &corev3.HeaderValue{Key: "content-security-policy", Value: "sandbox"},
-			AppendAction: corev3.HeaderValueOption_APPEND_IF_EXISTS_OR_ADD,
-		}},
 	}
 	prefix := proto.CloneOf(exact)
 	exact.Match = &routev3.RouteMatch{
