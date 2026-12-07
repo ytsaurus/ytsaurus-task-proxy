@@ -28,16 +28,16 @@ and preserve the request hostname if an ingress forwards the traffic.
 For example, request
 `https://task-proxy.my-cluster.ytsaurus.example.net/tasks/alias/my-operation/worker/api/status`
 with an `Authorization: OAuth <token>` or `Authorization: Bearer <token>` header
-when authorization is enabled. Task selector headers take precedence over path
-routing.
+or the configured YTsaurus authentication cookie when authorization is enabled.
+Task selector headers take precedence over path routing.
 
 The proxy forwards this example as `/status`. It preserves the query string and
 forwards a bare selector, with or without a trailing slash, as `/`.
 
 Use path routes for APIs and task-specific subdomains for browser UIs such as
-Spark UI. Path routes require token credentials when authorization is enabled,
-strip cookies in both directions, and sandbox browser documents because the
-hostname is shared across services.
+Spark UI. Task proxy uses the authentication cookie for its permission check
+and strips cookies before forwarding requests and responses. Path routes sandbox
+browser documents because the hostname is shared across services.
 
 ## Annotating an operation
 

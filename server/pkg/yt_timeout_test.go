@@ -89,7 +89,7 @@ func TestAuthorizationYTClientTimeouts(t *testing.T) {
 			auth := CreateAuthServer(client, proxy, timeout, &SimpleLogger{}, "", AuthCacheConfig{})
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			result, _, err := auth.checkOperationPermission(ctx, "1-2-3-4", map[string]string{"authorization": "OAuth test-token"}, true)
+			result, _, err := auth.checkOperationPermission(ctx, "1-2-3-4", map[string]string{"authorization": "OAuth test-token"})
 			if stalledPath == "" {
 				require.NoError(t, err)
 				require.True(t, result.allowed())

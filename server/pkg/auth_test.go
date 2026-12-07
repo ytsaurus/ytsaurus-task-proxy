@@ -288,6 +288,10 @@ func TestCheckPathRoute(t *testing.T) {
 	require.Equal(t, okResponse, resp)
 
 	delete(headers, "authorization")
+	resp, err = server.Check(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, deniedResponse, resp)
+
 	headers["cookie"] = "yt-test-cookie=test-cookie"
 	cookieKey := authCacheKey{
 		credentials: credentialsKey(&yt.CookieCredentials{Cookie: &http.Cookie{
@@ -301,7 +305,7 @@ func TestCheckPathRoute(t *testing.T) {
 	require.NoError(t, err)
 	resp, err = server.Check(ctx, req)
 	require.NoError(t, err)
-	require.Equal(t, deniedResponse, resp)
+	require.Equal(t, okResponse, resp)
 
 	task := Task{operationID: key.operationID, taskName: "worker", service: "api"}
 	hash := task.Hash()
