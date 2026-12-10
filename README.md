@@ -15,6 +15,33 @@ For more information, refer to:
 - [Spark UI](https://ytsaurus.tech/docs/user-guide/data-processing/spyt/spark-ui) to learn how to open UI of [SPYT](https://ytsaurus.tech/docs/en/user-guide/data-processing/spyt/overview) clusters and jobs,
 - [Admin docs](https://ytsaurus.tech/docs/admin-guide/install-task-proxy) for installation instructions.
 
+## Accessing a service by path
+
+Path routing accepts the configured base domain and `task-proxy.<base-domain>`.
+Point DNS for the chosen hostname at task proxy, include it in the TLS certificate,
+and preserve the request hostname if an ingress forwards the traffic.
+
+- `/tasks/<service-descriptor-hash>`
+- `/tasks/alias/<operation-alias>/<task-name>/<service>`
+- `/tasks/id/<operation-id>/<task-name>/<service>`
+
+Operation aliases must be 1–30 characters long and may contain only lowercase
+ASCII letters (`a-z`), digits (`0-9`), and underscores (`_`).
+
+For example, request
+`https://task-proxy.my-cluster.ytsaurus.example.net/tasks/alias/my_operation/worker/api/status`
+with an `Authorization: OAuth <token>` or `Authorization: Bearer <token>` header
+or the configured YTsaurus authentication cookie when authorization is enabled.
+Task selector headers take precedence over path routing.
+
+The proxy forwards this example as `/status`. It preserves the query string and
+forwards a bare selector, with or without a trailing slash, as `/`.
+
+Use path routes for APIs and task-specific subdomains for browser UIs such as
+Spark UI. Task proxy uses the authentication cookie for its permission check
+and strips cookies before forwarding requests and responses. Browser documents
+served by path on the same host and port share an origin across services.
+
 ## Annotating an operation
 
 To publish services from a regular YTsaurus operation, add the `task_proxy` annotation to its specification. `enabled` is required; `tasks_info` describes services by task name, service name, protocol, and zero-based job port index.

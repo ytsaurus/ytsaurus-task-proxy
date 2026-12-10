@@ -1,6 +1,7 @@
 package pkg
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -238,10 +239,58 @@ listener:
   name: listener_0
 `
 
+	var pathRoutes strings.Builder
+	for _, path := range []string{"/tasks/abc12345", "/tasks/id/op123/worker/api", "/tasks/alias/myalias/worker/api"} {
+		for _, match := range []string{"path: " + path, "prefix: " + path + "/"} {
+			fmt.Fprintf(&pathRoutes, `            - match:
+                headers:
+                - name: ':authority'
+                  safeRegexMatch:
+                    regex: '(?i)(task-proxy\.)?example\.com(:[0-9]+)?'
+                - name: x-yt-taskproxy-id
+                  presentMatch: true
+                  invertMatch: true
+                - name: x-yt-taskproxy-operation-id
+                  presentMatch: true
+                  invertMatch: true
+                - name: x-yt-taskproxy-operation-alias
+                  presentMatch: true
+                  invertMatch: true
+                %s
+              route:
+                prefixRewrite: /
+                weightedClusters:
+                  clusters:
+                  - name: op123-worker-api-0
+                    weight: 1
+                  - name: op123-worker-api-1
+                    weight: 1
+              requestHeadersToRemove:
+              - cookie
+              responseHeadersToRemove:
+              - set-cookie
+              - clear-site-data
+              typedPerFilterConfig:
+                envoy.filters.http.ext_authz:
+                  '@type': type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                  checkSettings:
+                    contextExtensions:
+                      task_proxy_path_operation_id: op123
+`, match)
+		}
+	}
+	const fallbackRoute = "            - directResponse:\n"
+	expectedYAML = strings.Replace(expectedYAML, fallbackRoute, pathRoutes.String()+fallbackRoute, 1)
+
 	expectedYAML = strings.ReplaceAll(
 		expectedYAML,
 		"route:\n                weightedClusters:",
 		"route:\n                idleTimeout: 300s\n                timeout: 15s\n                weightedClusters:",
+	)
+	expectedYAML = strings.ReplaceAll(
+		expectedYAML,
+		"route:\n                prefixRewrite:",
+		"route:\n                idleTimeout: 300s\n                timeout: 15s\n                prefixRewrite:",
 	)
 	assert.YAMLEq(t, expectedYAML, string(resultYAML))
 }
@@ -333,10 +382,9 @@ func TestMakeSnapshotWebSocket(t *testing.T) {
 			}
 		}
 	}
-	// domain vhost + id header + operation-id headers + alias headers
-	require.Equal(t, 4, websocketRoutes)
-	// domain vhost + id header + operation-id headers (no alias)
-	require.Equal(t, 3, httpRoutes)
+	// Each path selector adds an exact route and a slash-prefixed route.
+	require.Equal(t, 4+6, websocketRoutes)
+	require.Equal(t, 3+4, httpRoutes)
 }
 
 func onlyListener(t *testing.T, resources map[string]cachetypes.Resource) *listenerv3.Listener {
