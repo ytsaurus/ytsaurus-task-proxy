@@ -279,8 +279,8 @@ listener:
 `, match)
 		}
 	}
-	const defaultRoutes = "            name: vhost_default\n            routes:\n"
-	expectedYAML = strings.Replace(expectedYAML, defaultRoutes, defaultRoutes+pathRoutes.String(), 1)
+	const fallbackRoute = "            - directResponse:\n"
+	expectedYAML = strings.Replace(expectedYAML, fallbackRoute, pathRoutes.String()+fallbackRoute, 1)
 
 	expectedYAML = strings.ReplaceAll(
 		expectedYAML,

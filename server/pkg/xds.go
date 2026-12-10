@@ -178,7 +178,7 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 		}
 	}
 
-	defaultVhostRoutes = append(pathRoutes, defaultVhostRoutes...)
+	defaultVhostRoutes = append(defaultVhostRoutes, pathRoutes...)
 	defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
 		Match: &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
 		Action: &routev3.Route_DirectResponse{
