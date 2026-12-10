@@ -25,8 +25,11 @@ and preserve the request hostname if an ingress forwards the traffic.
 - `/tasks/alias/<operation-alias>/<task-name>/<service>`
 - `/tasks/id/<operation-id>/<task-name>/<service>`
 
+Operation aliases must be 1–30 characters long and may contain only lowercase
+ASCII letters (`a-z`), digits (`0-9`), and underscores (`_`).
+
 For example, request
-`https://task-proxy.my-cluster.ytsaurus.example.net/tasks/alias/my-operation/worker/api/status`
+`https://task-proxy.my-cluster.ytsaurus.example.net/tasks/alias/my_operation/worker/api/status`
 with an `Authorization: OAuth <token>` or `Authorization: Bearer <token>` header
 or the configured YTsaurus authentication cookie when authorization is enabled.
 Task selector headers take precedence over path routing.
