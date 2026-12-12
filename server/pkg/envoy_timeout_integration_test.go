@@ -46,7 +46,7 @@ func TestEnvoyAuthorizationTimeout(t *testing.T) {
 	client, err := CreateYTClient(proxy, &ytsdk.TokenCredentials{Token: "service-token"}, ytLightRequestTimeout, nil)
 	require.NoError(t, err)
 	t.Cleanup(client.Stop)
-	auth := CreateAuthServer(client, proxy, ytLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{Enabled: true, TTLSeconds: 30})
+	auth := CreateAuthServer(client, proxy, ytLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{Enabled: true, TTLSeconds: 30}, DefaultRoutingConfig())
 	task := Task{operationID: "1-2-3-4", taskName: "worker", service: "api", protocol: HTTP}
 	tasks := map[string]Task{task.Hash(): task}
 	auth.SetTasksData(tasks, nil)
@@ -110,7 +110,7 @@ func TestEnvoyAuthorizationTimeout(t *testing.T) {
 			// Reuse the version when only the stub's delay changes, not the listener config.
 			version := tc.timeout.String()
 			config.AuthCheckTimeout = tc.timeout
-			snapshot, err := makeSnapshot(nil, version, "example.com", false, true, config)
+			snapshot, err := makeSnapshot(nil, version, "example.com", false, true, config, DefaultRoutingConfig())
 			require.NoError(t, err)
 			// Only the test's network address differs from the production snapshot.
 			cluster := snapshot.GetResources(resourcev3.ClusterType)[extAuthClusterName].(*clusterv3.Cluster)

@@ -47,7 +47,7 @@ func TestFindTaskByRequest(t *testing.T) {
 		"anotheralias": "op-999",
 	}
 
-	server := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{})
+	server := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{}, DefaultRoutingConfig())
 	server.SetTasksData(hashToTasks, operationAliasToID)
 
 	tests := []struct {
@@ -254,10 +254,32 @@ func TestFindTaskByRequest(t *testing.T) {
 	}
 }
 
+func TestFindTaskByRequestDisabledRoutingModes(t *testing.T) {
+	task := Task{operationID: "op-123", taskName: "worker", service: "api"}
+	hash := task.Hash()
+	host := getTaskHashDomain(hash, "example.com")
+
+	hostnameOnly := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{}, RoutingConfig{HostnameEnabled: true})
+	hostnameOnly.SetTasksData(map[string]Task{hash: task}, nil)
+	got, err := hostnameOnly.findTaskByRequest(host, map[string]string{idRouterHeaderName: "unknown"})
+	require.NoError(t, err)
+	require.Equal(t, &task, got)
+	_, err = hostnameOnly.findTaskByRequest("example.com", map[string]string{idRouterHeaderName: hash})
+	require.Error(t, err)
+
+	headersOnly := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{}, RoutingConfig{HeadersEnabled: true})
+	headersOnly.SetTasksData(map[string]Task{hash: task}, nil)
+	_, err = headersOnly.findTaskByRequest(host, nil)
+	require.Error(t, err)
+	got, err = headersOnly.findTaskByRequest(host, map[string]string{idRouterHeaderName: hash})
+	require.NoError(t, err)
+	require.Equal(t, &task, got)
+}
+
 func TestCheckPathRoute(t *testing.T) {
 	server := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "yt-test-cookie", AuthCacheConfig{
 		Enabled: true, TTLSeconds: 60, Capacity: 10, MaxConcurrentBackendRequests: 1,
-	})
+	}, DefaultRoutingConfig())
 	ctx := context.Background()
 	key := authCacheKey{
 		credentials: credentialsKey(&yt.TokenCredentials{Token: "test-token"}),
@@ -281,6 +303,11 @@ func TestCheckPathRoute(t *testing.T) {
 	resp, err := server.Check(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, okResponse, resp)
+
+	pathDisabled := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{}, RoutingConfig{HostnameEnabled: true, HeadersEnabled: true})
+	resp, err = pathDisabled.Check(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, deniedResponse, resp)
 
 	headers[idRouterHeaderName] = "different-task"
 	resp, err = server.Check(ctx, req)

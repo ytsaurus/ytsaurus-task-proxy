@@ -34,7 +34,7 @@ func TestMakeSnapshot(t *testing.T) {
 		},
 	}
 
-	snapshot, err := makeSnapshot(hashToTask, "v1", "example.com", false, true, DefaultTaskProxyTimeoutConfig())
+	snapshot, err := makeSnapshot(hashToTask, "v1", "example.com", false, true, DefaultTaskProxyTimeoutConfig(), DefaultRoutingConfig())
 	require.NoError(t, err)
 
 	// Convert snapshot to a structured map for YAML comparison
@@ -311,7 +311,7 @@ func TestMakeSnapshotTimeouts(t *testing.T) {
 	config := DefaultTaskProxyTimeoutConfig()
 	config.ConnectTimeout = 3 * time.Second
 
-	snapshot, err := makeSnapshot(map[string]Task{"abc12345": task}, "v1", "example.com", false, false, config)
+	snapshot, err := makeSnapshot(map[string]Task{"abc12345": task}, "v1", "example.com", false, false, config, DefaultRoutingConfig())
 	require.NoError(t, err)
 
 	cluster := snapshot.GetResources(resourcev3.ClusterType)["op123-worker-api-0"].(*clusterv3.Cluster)
@@ -350,7 +350,7 @@ func TestMakeSnapshotWebSocket(t *testing.T) {
 		},
 	}
 
-	snapshot, err := makeSnapshot(hashToTask, "v1", "example.com", false, true, DefaultTaskProxyTimeoutConfig())
+	snapshot, err := makeSnapshot(hashToTask, "v1", "example.com", false, true, DefaultTaskProxyTimeoutConfig(), DefaultRoutingConfig())
 	require.NoError(t, err)
 
 	// WebSocket upstream must stay HTTP/1.1: no explicit HTTP/2 protocol options on the cluster.
@@ -387,6 +387,62 @@ func TestMakeSnapshotWebSocket(t *testing.T) {
 	require.Equal(t, 3+4, httpRoutes)
 }
 
+func TestMakeSnapshotRoutingModes(t *testing.T) {
+	tasks := map[string]Task{"abc12345": {
+		operationID:    "op123",
+		operationAlias: "myalias",
+		taskName:       "worker",
+		service:        "api",
+		protocol:       HTTP,
+		jobs:           []HostPort{{host: "10.0.0.1", port: 8080}},
+	}}
+	for _, tt := range []struct {
+		name        string
+		config      RoutingConfig
+		wantDomains int
+		wantHeaders int
+		wantPaths   int
+	}{
+		{"defaults", DefaultRoutingConfig(), 2, 3, 6},
+		{"hostname only", RoutingConfig{HostnameEnabled: true}, 2, 0, 0},
+		{"headers only", RoutingConfig{HeadersEnabled: true}, 0, 3, 0},
+		{"path only", RoutingConfig{PathEnabled: true}, 0, 0, 6},
+		{"all disabled", RoutingConfig{}, 0, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot, err := makeSnapshot(tasks, "v1", "example.com", false, true, DefaultTaskProxyTimeoutConfig(), tt.config)
+			require.NoError(t, err)
+			listener := onlyListener(t, snapshot.GetResources(resourcev3.ListenerType))
+			domains, headers, paths := 0, 0, 0
+			for _, vhost := range httpConnectionManager(t, listener).GetRouteConfig().GetVirtualHosts() {
+				if vhost.GetName() != "vhost_default" {
+					domains += len(vhost.GetDomains())
+					continue
+				}
+				routes := vhost.GetRoutes()
+				require.EqualValues(t, 404, routes[len(routes)-1].GetDirectResponse().GetStatus())
+				for _, route := range routes[:len(routes)-1] {
+					if route.GetRoute().GetPrefixRewrite() == "/" {
+						paths++
+						wantMatchers := 1
+						if tt.config.HeadersEnabled {
+							wantMatchers += 3
+						}
+						require.Len(t, route.GetMatch().GetHeaders(), wantMatchers)
+						require.Equal(t, ":authority", route.GetMatch().GetHeaders()[0].GetName())
+					} else {
+						headers++
+						require.NotEmpty(t, route.GetMatch().GetHeaders())
+					}
+				}
+			}
+			require.Equal(t, tt.wantDomains, domains)
+			require.Equal(t, tt.wantHeaders, headers)
+			require.Equal(t, tt.wantPaths, paths)
+		})
+	}
+}
+
 func onlyListener(t *testing.T, resources map[string]cachetypes.Resource) *listenerv3.Listener {
 	t.Helper()
 	require.Len(t, resources, 1)
@@ -408,7 +464,7 @@ func TestMakeSnapshotAuthCheckTimeout(t *testing.T) {
 	for _, timeout := range []time.Duration{800 * time.Millisecond, 2500 * time.Millisecond, time.Minute} {
 		config := DefaultTaskProxyTimeoutConfig()
 		config.AuthCheckTimeout = timeout
-		snapshot, err := makeSnapshot(nil, "v1", "example.com", false, true, config)
+		snapshot, err := makeSnapshot(nil, "v1", "example.com", false, true, config, DefaultRoutingConfig())
 		require.NoError(t, err)
 		hcm := httpConnectionManager(t, onlyListener(t, snapshot.GetResources(resourcev3.ListenerType)))
 		require.Equal(t, "envoy.filters.http.ext_authz", hcm.HttpFilters[0].Name)

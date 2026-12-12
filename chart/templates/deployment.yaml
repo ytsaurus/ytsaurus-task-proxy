@@ -52,6 +52,12 @@ spec:
         - "-yt-token-path=/etc/yt/token" 
         - "-yt-proxy={{ default (printf "http-proxies.%s.svc.cluster.local" .Release.Namespace) .Values.ytProxy }}"
         - "-base-domain={{ .Values.baseDomain }}"
+        {{- $routing := .Values.routing | default dict }}
+        {{- range $mode := list "hostname" "headers" "path" }}
+        {{- if hasKey $routing $mode }}
+        - "-routing-{{ $mode }}={{ index $routing $mode }}"
+        {{- end }}
+        {{- end }}
         - "-dir-path={{ .Values.dirPath }}"
         - "-discovery-period-seconds={{ .Values.discoveryPeriodSeconds }}"
         - "-connect-timeout-seconds={{ .Values.timeouts.connectTimeoutSeconds }}"

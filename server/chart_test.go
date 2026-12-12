@@ -58,6 +58,40 @@ func TestChartUserRequestMetricsOptIn(t *testing.T) {
 	}
 }
 
+func TestChartRoutingArguments(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("Helm is required for chart regression tests")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   []string
+	}{
+		{"defaults", nil, []string{"true", "true", "true"}},
+		{"hostname only", []string{"--set", "routing.headers=false,routing.path=false"}, []string{"true", "false", "false"}},
+		{"headers only", []string{"--set", "routing.hostname=false,routing.path=false"}, []string{"false", "true", "false"}},
+		{"path only", []string{"--set", "routing.hostname=false,routing.headers=false"}, []string{"false", "false", "true"}},
+		{"missing routing values", []string{"--set", "routing=null"}, []string{"", "", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"template", "test", "../chart", "--show-only", "templates/deployment.yaml"}
+			out, err := exec.Command(helm, append(args, tc.values...)...).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			deployment := string(out)
+			for i, mode := range []string{"hostname", "headers", "path"} {
+				flag := "-routing-" + mode
+				if tc.want[i] == "" {
+					require.NotContains(t, deployment, flag)
+				} else {
+					require.Contains(t, deployment, `"`+flag+"="+tc.want[i]+`"`)
+				}
+			}
+		})
+	}
+}
+
 func TestChartTimeoutArguments(t *testing.T) {
 	helm, err := exec.LookPath("helm")
 	if err != nil {

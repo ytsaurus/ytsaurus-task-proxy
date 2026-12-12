@@ -46,10 +46,11 @@ type authServer struct {
 	logger                *SimpleLogger
 	metrics               *Metrics
 	authCookieName        string
+	routingConfig         RoutingConfig
 	cache                 *authPermissionCache // cache is nil when caching is disabled.
 }
 
-func CreateAuthServer(yt ytsdk.Client, ytProxy string, ytLightRequestTimeout time.Duration, logger *SimpleLogger, authCookieName string, cacheCfg AuthCacheConfig) *authServer {
+func CreateAuthServer(yt ytsdk.Client, ytProxy string, ytLightRequestTimeout time.Duration, logger *SimpleLogger, authCookieName string, cacheCfg AuthCacheConfig, routingConfig RoutingConfig) *authServer {
 	cache := newAuthPermissionCache(cacheCfg, logger)
 	return &authServer{
 		hashToTasks:           make(map[string]Task),
@@ -60,6 +61,7 @@ func CreateAuthServer(yt ytsdk.Client, ytProxy string, ytLightRequestTimeout tim
 		logger:                logger,
 		metrics:               defaultMetrics,
 		authCookieName:        authCookieName,
+		routingConfig:         routingConfig,
 		cache:                 cache,
 	}
 }
@@ -73,6 +75,10 @@ func (s *authServer) Check(ctx context.Context, req *authv3.CheckRequest) (*auth
 	// Envoy supplies the operation ID from the matched path route. Client headers
 	// cannot change which operation is checked for that route.
 	operationID := req.GetAttributes().GetContextExtensions()[pathOperationIDContextKey]
+	if operationID != "" && !s.routingConfig.PathEnabled {
+		s.metrics.ObserveAuthFailure(authReasonTaskLookup, nil)
+		return deniedResponse, nil
+	}
 	if operationID == "" {
 		task, err := s.findTaskByRequest(host, headers)
 		if err != nil {
@@ -119,6 +125,9 @@ func (s *authServer) findTaskByRequest(host string, headers map[string]string) (
 	s.mx.RLock()
 	defer s.mx.RUnlock()
 
+	if !s.routingConfig.HeadersEnabled {
+		headers = nil
+	}
 	var hash string
 	if routerHeaderValue, ok := headers[idRouterHeaderName]; ok {
 		hash = routerHeaderValue
@@ -130,7 +139,7 @@ func (s *authServer) findTaskByRequest(host string, headers map[string]string) (
 			return nil, fmt.Errorf("operation by alias %q from header was not found", operationAlias)
 		}
 		hash = taskHash(operationID, headers[taskNameRouterHeaderName], headers[serviceRouteHeaderName])
-	} else if host != "" {
+	} else if s.routingConfig.HostnameEnabled && host != "" {
 		subdomain := strings.Split(host, ".")[0]
 		if operationAlias, taskName, service, ok := tryParseAliasSubdomain(subdomain); ok {
 			operationID, ok := s.operationAliasToID[operationAlias]

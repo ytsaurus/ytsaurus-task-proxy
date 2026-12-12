@@ -2,6 +2,11 @@ replicas: 1
 
 baseDomain: my-cluster.ytsaurus.example.net
 
+routing:
+  hostname: true
+  headers: true
+  path: true
+
 tokenSecretRef: task-proxy-token
 
 # YTsaurus HTTP proxy host. If empty, chart will use

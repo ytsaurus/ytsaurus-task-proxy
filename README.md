@@ -15,6 +15,30 @@ For more information, refer to:
 - [Spark UI](https://ytsaurus.tech/docs/user-guide/data-processing/spyt/spark-ui) to learn how to open UI of [SPYT](https://ytsaurus.tech/docs/en/user-guide/data-processing/spyt/overview) clusters and jobs,
 - [Admin docs](https://ytsaurus.tech/docs/admin-guide/install-task-proxy) for installation instructions.
 
+## Configuring routing
+
+All three routing modes are enabled by default. Set the corresponding startup
+flag or Helm value to `false` to disable a mode independently.
+
+| Routing mode | Server flag | Helm value |
+| --- | --- | --- |
+| Hostname | `-routing-hostname` | `routing.hostname` |
+| Request headers | `-routing-headers` | `routing.headers` |
+| URL path | `-routing-path` | `routing.path` |
+
+For example, set these Helm values to allow only path routing:
+
+```yaml
+routing:
+  hostname: false
+  headers: false
+  path: true
+```
+
+Disabling all three modes makes service requests return HTTP 404. The
+`services` table continues to list the hash-based hostname as the service
+identifier.
+
 ## Accessing a service by path
 
 Path routing accepts the configured base domain and `task-proxy.<base-domain>`.
@@ -32,7 +56,8 @@ For example, request
 `https://task-proxy.my-cluster.ytsaurus.example.net/tasks/alias/my_operation/worker/api/status`
 with an `Authorization: OAuth <token>` or `Authorization: Bearer <token>` header
 or the configured YTsaurus authentication cookie when authorization is enabled.
-Task selector headers take precedence over path routing.
+When header routing is enabled, task selector headers take precedence over path
+routing.
 
 The proxy forwards this example as `/status`. It preserves the query string and
 forwards a bare selector, with or without a trailing slash, as `/`.

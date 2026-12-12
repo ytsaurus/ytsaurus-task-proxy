@@ -16,6 +16,7 @@ type taskUpdater struct {
 	tls           bool
 	authEnabled   bool
 	timeoutConfig TaskProxyTimeoutConfig
+	routingConfig RoutingConfig
 
 	authServer    *authServer
 	taskDiscovery *taskDiscovery
@@ -30,12 +31,14 @@ func CreateTaskUpdater(
 	authServer *authServer,
 	taskDiscovery *taskDiscovery,
 	cache snapshotSetter,
+	routingConfig RoutingConfig,
 ) *taskUpdater {
 	return &taskUpdater{
 		baseDomain:    baseDomain,
 		tls:           tls,
 		authEnabled:   authEnabled,
 		timeoutConfig: timeoutConfig,
+		routingConfig: routingConfig,
 		authServer:    authServer,
 		taskDiscovery: taskDiscovery,
 		cache:         cache,
@@ -48,7 +51,7 @@ func (u *taskUpdater) Update(
 	operationAliasToID map[string]string,
 	version string,
 ) error {
-	snapshot, err := makeSnapshot(hashToTask, version, u.baseDomain, u.tls, u.authEnabled, u.timeoutConfig)
+	snapshot, err := makeSnapshot(hashToTask, version, u.baseDomain, u.tls, u.authEnabled, u.timeoutConfig, u.routingConfig)
 	if err != nil {
 		return fmt.Errorf("failed to make snapshot: %v", err)
 	}

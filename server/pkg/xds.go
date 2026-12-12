@@ -73,7 +73,7 @@ func ServeGRPC(s serverv3.Server, authServer *authServer) error {
 	return gs.Serve(lis)
 }
 
-func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string, tls bool, authEnabled bool, timeoutConfig TaskProxyTimeoutConfig) (*cachev3.Snapshot, error) {
+func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string, tls bool, authEnabled bool, timeoutConfig TaskProxyTimeoutConfig, routingConfig RoutingConfig) (*cachev3.Snapshot, error) {
 	var clusters []cachetypes.Resource
 	var vhosts []*routev3.VirtualHost
 
@@ -86,13 +86,15 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 			},
 		},
 	}}
-	// Explicit selectors belong to the header routes, even if they match no task.
-	for _, name := range []string{idRouterHeaderName, operationIDRouterHeaderName, operationAliasRouterHeaderName} {
-		pathHeaders = append(pathHeaders, &routev3.HeaderMatcher{
-			Name:                 name,
-			HeaderMatchSpecifier: &routev3.HeaderMatcher_PresentMatch{PresentMatch: true},
-			InvertMatch:          true,
-		})
+	if routingConfig.HeadersEnabled {
+		// Explicit selectors belong to the header routes, even if they match no task.
+		for _, name := range []string{idRouterHeaderName, operationIDRouterHeaderName, operationAliasRouterHeaderName} {
+			pathHeaders = append(pathHeaders, &routev3.HeaderMatcher{
+				Name:                 name,
+				HeaderMatchSpecifier: &routev3.HeaderMatcher_PresentMatch{PresentMatch: true},
+				InvertMatch:          true,
+			})
+		}
 	}
 
 	for _, hash := range slices.Sorted(maps.Keys(hashToTask)) {
@@ -127,54 +129,58 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 			}}
 		}
 		action := &routev3.Route_Route{Route: routeAction}
-		domains := []string{getTaskHashDomain(hash, baseDomain)}
-		if task.operationAlias != "" {
-			domains = append(domains, getTaskAliasDomain(task, baseDomain))
+		if routingConfig.HostnameEnabled {
+			domains := []string{getTaskHashDomain(hash, baseDomain)}
+			if task.operationAlias != "" {
+				domains = append(domains, getTaskAliasDomain(task, baseDomain))
+			}
+			vhosts = append(vhosts, &routev3.VirtualHost{
+				Name:    vhostName,
+				Domains: domains,
+				Routes: []*routev3.Route{{
+					Match:  &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
+					Action: action,
+				}},
+			})
 		}
-		// route either by domain(-s)
-		vhosts = append(vhosts, &routev3.VirtualHost{
-			Name:    vhostName,
-			Domains: domains,
-			Routes: []*routev3.Route{{
-				Match:  &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
-				Action: action,
-			}},
-		})
-		for _, path := range taskRoutePaths(hash, task) {
-			pathRoutes = append(pathRoutes, makeTaskPathRoutes(path, task.operationID, pathHeaders, routeAction)...)
+		if routingConfig.PathEnabled {
+			for _, path := range taskRoutePaths(hash, task) {
+				pathRoutes = append(pathRoutes, makeTaskPathRoutes(path, task.operationID, pathHeaders, routeAction)...)
+			}
 		}
 
-		// ... or by custom header(-s)
-		defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
-			Match: &routev3.RouteMatch{
-				PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
-				Headers:       makeHeaderMatchers(map[string]string{idRouterHeaderName: hash}),
-			},
-			Action: action,
-		})
-		defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
-			Match: &routev3.RouteMatch{
-				PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
-				Headers: makeHeaderMatchers(map[string]string{
-					operationIDRouterHeaderName: task.operationID,
-					taskNameRouterHeaderName:    task.taskName,
-					serviceRouteHeaderName:      task.service,
-				}),
-			},
-			Action: action,
-		})
-		if task.operationAlias != "" {
+		if routingConfig.HeadersEnabled {
+			defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
+				Match: &routev3.RouteMatch{
+					PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
+					Headers:       makeHeaderMatchers(map[string]string{idRouterHeaderName: hash}),
+				},
+				Action: action,
+			})
 			defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
 				Match: &routev3.RouteMatch{
 					PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
 					Headers: makeHeaderMatchers(map[string]string{
-						operationAliasRouterHeaderName: task.operationAlias,
-						taskNameRouterHeaderName:       task.taskName,
-						serviceRouteHeaderName:         task.service,
+						operationIDRouterHeaderName: task.operationID,
+						taskNameRouterHeaderName:    task.taskName,
+						serviceRouteHeaderName:      task.service,
 					}),
 				},
 				Action: action,
 			})
+			if task.operationAlias != "" {
+				defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
+					Match: &routev3.RouteMatch{
+						PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
+						Headers: makeHeaderMatchers(map[string]string{
+							operationAliasRouterHeaderName: task.operationAlias,
+							taskNameRouterHeaderName:       task.taskName,
+							serviceRouteHeaderName:         task.service,
+						}),
+					},
+					Action: action,
+				})
+			}
 		}
 	}
 

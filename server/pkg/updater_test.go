@@ -26,7 +26,7 @@ func (s *failingSnapshotSetter) SetSnapshot(_ context.Context, _ string, _ cache
 }
 
 func TestUpdateDoesNotChangeAuthDataIfSetSnapshotFails(t *testing.T) {
-	authServer := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{})
+	authServer := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{}, DefaultRoutingConfig())
 
 	oldTask := Task{
 		operationID: "op-old",
@@ -40,7 +40,7 @@ func TestUpdateDoesNotChangeAuthDataIfSetSnapshotFails(t *testing.T) {
 	)
 
 	cache := &failingSnapshotSetter{err: errors.New("set snapshot failed")}
-	updater := CreateTaskUpdater("example.com", false, true, DefaultTaskProxyTimeoutConfig(), authServer, &taskDiscovery{}, cache)
+	updater := CreateTaskUpdater("example.com", false, true, DefaultTaskProxyTimeoutConfig(), authServer, &taskDiscovery{}, cache, DefaultRoutingConfig())
 
 	newTask := Task{
 		operationID: "op-new",
@@ -115,9 +115,9 @@ func TestDiscoveryRetainedAndFreshTasksReachAllUpdaterOutputs(t *testing.T) {
 		hashToTask[task.Hash()] = task
 		aliases[task.OperationAlias()] = task.OperationID()
 	}
-	auth := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{})
+	auth := CreateAuthServer(nil, "", DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{}, DefaultRoutingConfig())
 	cache := cachev3.NewSnapshotCache(true, cachev3.IDHash{}, &SimpleLogger{})
-	u := CreateTaskUpdater("example.com", false, true, DefaultTaskProxyTimeoutConfig(), auth, d, cache)
+	u := CreateTaskUpdater("example.com", false, true, DefaultTaskProxyTimeoutConfig(), auth, d, cache, DefaultRoutingConfig())
 	require.NoError(t, u.Update(context.Background(), hashToTask, aliases, "merged"))
 
 	// Hashes below are fixed SHA256 suffixes of the fixture IDs, independent of output.

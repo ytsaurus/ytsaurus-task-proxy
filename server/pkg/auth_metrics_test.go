@@ -115,7 +115,7 @@ yt_task_proxy_user_requests_total{auth_result="infra_grpc_unavailable",cache="mi
 			defer ytProxy.Close()
 
 			registry := prometheus.NewRegistry()
-			auth := CreateAuthServer(userMetricsPermissionClient{}, strings.TrimPrefix(ytProxy.URL, "http://"), DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{Enabled: tc.cache})
+			auth := CreateAuthServer(userMetricsPermissionClient{}, strings.TrimPrefix(ytProxy.URL, "http://"), DefaultYTLightRequestTimeout, &SimpleLogger{}, "", AuthCacheConfig{Enabled: tc.cache}, DefaultRoutingConfig())
 			auth.metrics = NewMetrics(registry)
 			if tc.userMetrics {
 				auth.metrics.EnableUserRequestMetrics(tc.maxUsers)
