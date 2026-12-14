@@ -19,6 +19,9 @@ For more information, refer to:
 
 All three routing modes are enabled by default. Set the corresponding startup
 flag or Helm value to `false` to disable a mode independently.
+The chart omits arguments for enabled modes so the defaults work with older
+server images. To disable a mode, use a server image that supports these flags
+and select it with `server.image.tag`.
 
 | Routing mode | Server flag | Helm value |
 | --- | --- | --- |

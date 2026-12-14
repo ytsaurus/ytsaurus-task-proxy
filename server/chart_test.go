@@ -69,10 +69,12 @@ func TestChartRoutingArguments(t *testing.T) {
 		values []string
 		want   []string
 	}{
-		{"defaults", nil, []string{"true", "true", "true"}},
-		{"hostname only", []string{"--set", "routing.headers=false,routing.path=false"}, []string{"true", "false", "false"}},
-		{"headers only", []string{"--set", "routing.hostname=false,routing.path=false"}, []string{"false", "true", "false"}},
-		{"path only", []string{"--set", "routing.hostname=false,routing.headers=false"}, []string{"false", "false", "true"}},
+		{"defaults", nil, []string{"", "", ""}},
+		{"older server image with all modes enabled", []string{"--set-string", "server.image.tag=0.6.0,routing.hostname=true,routing.headers=true,routing.path=true"}, []string{"", "", ""}},
+		{"hostname only", []string{"--set", "routing.headers=false,routing.path=false"}, []string{"", "false", "false"}},
+		{"headers only", []string{"--set", "routing.hostname=false,routing.path=false"}, []string{"false", "", "false"}},
+		{"path only", []string{"--set", "routing.hostname=false,routing.headers=false"}, []string{"false", "false", ""}},
+		{"all modes disabled", []string{"--set", "routing.hostname=false,routing.headers=false,routing.path=false"}, []string{"false", "false", "false"}},
 		{"missing routing values", []string{"--set", "routing=null"}, []string{"", "", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

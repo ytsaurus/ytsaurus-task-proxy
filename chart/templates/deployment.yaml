@@ -52,9 +52,10 @@ spec:
         - "-yt-token-path=/etc/yt/token" 
         - "-yt-proxy={{ default (printf "http-proxies.%s.svc.cluster.local" .Release.Namespace) .Values.ytProxy }}"
         - "-base-domain={{ .Values.baseDomain }}"
+        {{- /* The server enables every mode by default. Omit those flags for older images. */}}
         {{- $routing := .Values.routing | default dict }}
         {{- range $mode := list "hostname" "headers" "path" }}
-        {{- if hasKey $routing $mode }}
+        {{- if and (hasKey $routing $mode) (ne (toString (index $routing $mode)) "true") }}
         - "-routing-{{ $mode }}={{ index $routing $mode }}"
         {{- end }}
         {{- end }}
