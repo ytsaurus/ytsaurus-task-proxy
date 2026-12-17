@@ -267,6 +267,7 @@ listener:
                     weight: 1
               requestHeadersToRemove:
               - cookie
+              - authorization
               responseHeadersToRemove:
               - set-cookie
               - clear-site-data
@@ -420,7 +421,15 @@ func TestMakeSnapshotRoutingModes(t *testing.T) {
 					continue
 				}
 				routes := vhost.GetRoutes()
-				require.EqualValues(t, 404, routes[len(routes)-1].GetDirectResponse().GetStatus())
+				fallback := routes[len(routes)-1]
+				require.EqualValues(t, 404, fallback.GetDirectResponse().GetStatus())
+				if tt.config == (RoutingConfig{}) {
+					var authz extauthzv3.ExtAuthzPerRoute
+					require.NoError(t, fallback.GetTypedPerFilterConfig()[extAuthFilterName].UnmarshalTo(&authz))
+					require.True(t, authz.GetDisabled())
+				} else {
+					require.Empty(t, fallback.GetTypedPerFilterConfig())
+				}
 				for _, route := range routes[:len(routes)-1] {
 					if route.GetRoute().GetPrefixRewrite() == "/" {
 						paths++

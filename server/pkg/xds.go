@@ -145,7 +145,7 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 		}
 		if routingConfig.PathEnabled {
 			for _, path := range taskRoutePaths(hash, task) {
-				pathRoutes = append(pathRoutes, makeTaskPathRoutes(path, task.operationID, pathHeaders, routeAction)...)
+				pathRoutes = append(pathRoutes, makeTaskPathRoutes(path, task.operationID, pathHeaders, routeAction, authEnabled)...)
 			}
 		}
 
@@ -185,7 +185,7 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 	}
 
 	defaultVhostRoutes = append(defaultVhostRoutes, pathRoutes...)
-	defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
+	fallback := &routev3.Route{
 		Match: &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
 		Action: &routev3.Route_DirectResponse{
 			DirectResponse: &routev3.DirectResponseAction{
@@ -195,7 +195,15 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 				},
 			},
 		},
-	})
+	}
+	if authEnabled && routingConfig == (RoutingConfig{}) {
+		fallback.TypedPerFilterConfig = map[string]*anypb.Any{
+			extAuthFilterName: mustAny(&extauthzv3.ExtAuthzPerRoute{
+				Override: &extauthzv3.ExtAuthzPerRoute_Disabled{Disabled: true},
+			}),
+		}
+	}
+	defaultVhostRoutes = append(defaultVhostRoutes, fallback)
 	vhosts = append(vhosts, &routev3.VirtualHost{
 		Name:    "vhost_default",
 		Domains: []string{"*"},
@@ -335,24 +343,27 @@ func taskRoutePaths(hash string, task Task) []string {
 	return paths
 }
 
-func makeTaskPathRoutes(path, operationID string, headers []*routev3.HeaderMatcher, upstream *routev3.RouteAction) []*routev3.Route {
+func makeTaskPathRoutes(path, operationID string, headers []*routev3.HeaderMatcher, upstream *routev3.RouteAction, authEnabled bool) []*routev3.Route {
 	action := proto.CloneOf(upstream)
 	action.PrefixRewrite = "/"
-	config := map[string]*anypb.Any{
-		extAuthFilterName: mustAny(&extauthzv3.ExtAuthzPerRoute{
-			Override: &extauthzv3.ExtAuthzPerRoute_CheckSettings{
-				CheckSettings: &extauthzv3.CheckSettings{
-					ContextExtensions: map[string]string{pathOperationIDContextKey: operationID},
-				},
-			},
-		}),
-	}
 	// Keep job cookies scoped to the subdomain routes.
 	exact := &routev3.Route{
 		Action:                  &routev3.Route_Route{Route: action},
-		TypedPerFilterConfig:    config,
 		RequestHeadersToRemove:  []string{"cookie"},
 		ResponseHeadersToRemove: []string{"set-cookie", "clear-site-data"},
+	}
+	if authEnabled {
+		// Envoy applies route header removals after the authorization filter.
+		exact.RequestHeadersToRemove = append(exact.RequestHeadersToRemove, "authorization")
+		exact.TypedPerFilterConfig = map[string]*anypb.Any{
+			extAuthFilterName: mustAny(&extauthzv3.ExtAuthzPerRoute{
+				Override: &extauthzv3.ExtAuthzPerRoute_CheckSettings{
+					CheckSettings: &extauthzv3.CheckSettings{
+						ContextExtensions: map[string]string{pathOperationIDContextKey: operationID},
+					},
+				},
+			}),
+		}
 	}
 	prefix := proto.CloneOf(exact)
 	exact.Match = &routev3.RouteMatch{

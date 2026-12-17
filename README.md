@@ -23,11 +23,11 @@ The chart omits arguments for enabled modes so the defaults work with older
 server images. To disable a mode, use a server image that supports these flags
 and select it with `server.image.tag`.
 
-| Routing mode | Server flag | Helm value |
-| --- | --- | --- |
-| Hostname | `-routing-hostname` | `routing.hostname` |
-| Request headers | `-routing-headers` | `routing.headers` |
-| URL path | `-routing-path` | `routing.path` |
+| Routing mode | Server flag | Helm value | When to use it |
+| --- | --- | --- | --- |
+| Hostname | `-routing-hostname` | `routing.hostname` | Browser UIs such as Spark UI that need separate origins. |
+| Request headers | `-routing-headers` | `routing.headers` | API clients that can set task selector headers on a shared endpoint. |
+| URL path | `-routing-path` | `routing.path` | API clients that select a service by URL on a shared endpoint. |
 
 For example, set these Helm values to allow only path routing:
 
@@ -38,9 +38,9 @@ routing:
   path: true
 ```
 
-Disabling all three modes makes service requests return HTTP 404. The
-`services` table continues to list the hash-based hostname as the service
-identifier.
+Disabling all three modes makes service requests return HTTP 404 with or without
+authorization enabled. The `services` table continues to list the hash-based
+hostname as the service identifier.
 
 ## Accessing a service by path
 
@@ -65,10 +65,11 @@ routing.
 The proxy forwards this example as `/status`. It preserves the query string and
 forwards a bare selector, with or without a trailing slash, as `/`.
 
-Use path routes for APIs and task-specific subdomains for browser UIs such as
-Spark UI. Task proxy uses the authentication cookie for its permission check
-and strips cookies before forwarding requests and responses. Browser documents
-served by path on the same host and port share an origin across services.
+Browser documents served by path on the same host and port share an origin
+across services. Path routes strip cookies before forwarding requests and
+responses. When YTsaurus authorization is enabled, the proxy also strips
+`Authorization` before forwarding to the service. When it is disabled, the
+service can use `Authorization` for its own authentication.
 
 ## Annotating an operation
 
