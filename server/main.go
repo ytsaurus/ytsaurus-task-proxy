@@ -154,12 +154,19 @@ func main() {
 		}
 	}
 
-	if err := pkg.WriteConfig(ctx, ytClient, args.dirPath, pkg.TaskProxyConfig{
-		BaseDomain: args.baseDomain,
-		Routing:    routingConfig,
-	}); err != nil {
-		log.Fatalf("failed to initialize task proxy Cypress nodes: %v", err)
-	}
+	// Publish independently of discovery and refresh metadata after rolling updates.
+	go func() {
+		config := pkg.TaskProxyConfig{BaseDomain: args.baseDomain, Routing: routingConfig}
+		for {
+			publishCtx, cancel := context.WithTimeout(ctx, args.ytLightRequestTimeout)
+			err := pkg.WriteConfig(publishCtx, ytClient, args.dirPath, config)
+			cancel()
+			if err != nil {
+				logger.Errorf("failed to publish task proxy config: %v", err)
+			}
+			time.Sleep(time.Duration(args.discoveryPeriodSeconds) * time.Second)
+		}
+	}()
 
 	cache := cachev3.NewSnapshotCache(true, cachev3.IDHash{}, logger)
 

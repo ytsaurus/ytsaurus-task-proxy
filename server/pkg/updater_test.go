@@ -75,11 +75,12 @@ type discoveryTableYT struct {
 	rows []TaskRow
 }
 
-func (c *discoveryTableYT) CreateNode(_ context.Context, path ypath.YPath, nodeType ytsdk.NodeType, opts *ytsdk.CreateNodeOptions) (ytsdk.NodeID, error) {
+func (c *discoveryTableYT) NodeExists(_ context.Context, path ypath.YPath, _ *ytsdk.NodeExistsOptions) (bool, error) {
 	require.Equal(c.t, ypath.Path("//proxy/services"), path)
-	require.Equal(c.t, ytsdk.NodeTable, nodeType)
-	require.True(c.t, opts.IgnoreExisting)
-	return ytsdk.NodeID{}, nil
+	return true, nil
+}
+func (c *discoveryTableYT) CreateNode(_ context.Context, _ ypath.YPath, _ ytsdk.NodeType, _ *ytsdk.CreateNodeOptions) (ytsdk.NodeID, error) {
+	return ytsdk.NodeID{}, errors.New("services path is a link to a table")
 }
 func (c *discoveryTableYT) WriteTable(_ context.Context, path ypath.YPath, _ *ytsdk.WriteTableOptions) (ytsdk.TableWriter, error) {
 	require.Equal(c.t, ypath.Path("//proxy/services"), path)
@@ -97,6 +98,15 @@ func (w *discoveryTableWriter) Write(value any) error {
 }
 func (w *discoveryTableWriter) Commit() error   { w.client.rows = w.rows; return nil }
 func (w *discoveryTableWriter) Rollback() error { return nil }
+
+func TestSaveServicesThroughTableLink(t *testing.T) {
+	c := &discoveryTableYT{discoveryYT: newDiscoveryYT(), t: t}
+	d := CreateTaskDiscovery("example.com", "//proxy", c, &SimpleLogger{})
+	require.NoError(t, d.save(context.Background(), map[string]Task{
+		"abc123": {operationID: "op", taskName: "worker", service: "ui", protocol: HTTP},
+	}))
+	require.Equal(t, []TaskRow{{OperationID: "op", TaskName: "worker", Service: "ui", Protocol: "http", Domain: "abc123.example.com"}}, c.rows)
+}
 
 func TestDiscoveryRetainedAndFreshTasksReachAllUpdaterOutputs(t *testing.T) {
 	c := &discoveryTableYT{discoveryYT: newDiscoveryYT(), t: t}

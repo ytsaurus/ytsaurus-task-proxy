@@ -315,7 +315,7 @@ func (d *taskDiscovery) processTaskProxyAnnotatedOperation(ctx context.Context, 
 }
 
 func (d *taskDiscovery) save(ctx context.Context, hashToTask map[string]Task) error {
-	if err := createCypressNode(ctx, d.yt, d.tablePath, ytsdk.NodeTable); err != nil {
+	if err := createCypressNode(ctx, d.yt, d.tablePath, ytsdk.NodeTable, nil); err != nil {
 		return err
 	}
 	writeTableStarted := time.Now()

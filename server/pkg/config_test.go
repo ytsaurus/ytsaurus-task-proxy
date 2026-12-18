@@ -15,14 +15,28 @@ import (
 type cypressNode struct {
 	nodeType ytsdk.NodeType
 	value    []byte
+	target   ypath.Path
 }
 
 type configYT struct {
 	ytsdk.Client
 	nodes      map[ypath.Path]cypressNode
+	failExists ypath.Path
 	failCreate ypath.Path
 	failSet    bool
 	err        error
+}
+
+func (c *configYT) NodeExists(_ context.Context, path ypath.YPath, _ *ytsdk.NodeExistsOptions) (bool, error) {
+	p := path.YPath()
+	if p == c.failExists {
+		return false, c.err
+	}
+	node, exists := c.nodes[p]
+	if exists && node.nodeType == ytsdk.NodeLink {
+		_, exists = c.nodes[node.target]
+	}
+	return exists, nil
 }
 
 func (c *configYT) CreateNode(_ context.Context, path ypath.YPath, nodeType ytsdk.NodeType, opts *ytsdk.CreateNodeOptions) (ytsdk.NodeID, error) {
@@ -46,7 +60,14 @@ func (c *configYT) CreateNode(_ context.Context, path ypath.YPath, nodeType ytsd
 		}
 		c.nodes[parent] = cypressNode{nodeType: ytsdk.NodeMap}
 	}
-	c.nodes[p] = cypressNode{nodeType: nodeType}
+	node := cypressNode{nodeType: nodeType}
+	if value, ok := opts.Attributes["value"]; ok {
+		node.value, err = yson.Marshal(value)
+		if err != nil {
+			return ytsdk.NodeID{}, err
+		}
+	}
+	c.nodes[p] = node
 	return ytsdk.NodeID{}, nil
 }
 
@@ -68,7 +89,7 @@ func (c *configYT) SetNode(_ context.Context, path ypath.YPath, value any, _ *yt
 	return nil
 }
 
-func TestWriteConfigPublishesConfigBeforeDiscovery(t *testing.T) {
+func TestWriteConfigCreatesDiscoveryMetadata(t *testing.T) {
 	for _, dir := range []string{"//sys/task_proxies", "//custom/proxy"} {
 		t.Run(dir, func(t *testing.T) {
 			c := &configYT{nodes: make(map[ypath.Path]cypressNode)}
@@ -128,22 +149,46 @@ func TestWriteConfigRefreshesConfigAndPreservesServices(t *testing.T) {
 func TestWriteConfigReportsFailures(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
+		failExists ypath.Path
 		failCreate ypath.Path
 		failSet    bool
 		message    string
 	}{
-		{"services creation", "//sys/task_proxies/services", false, "failed to create task proxy table"},
-		{"config creation", "//sys/task_proxies/config", false, "failed to create task proxy document"},
-		{"config publication", "", true, "failed to publish task proxy config"},
+		{"services lookup", "//sys/task_proxies/services", "", false, "failed to check task proxy path"},
+		{"services creation", "", "//sys/task_proxies/services", false, "failed to create task proxy table"},
+		{"config lookup", "//sys/task_proxies/config", "", false, "failed to check task proxy path"},
+		{"config creation", "", "//sys/task_proxies/config", false, "failed to create task proxy document"},
+		{"config publication", "", "", true, "failed to publish task proxy config"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cause := errors.New("YT unavailable")
 			c := &configYT{
-				nodes: make(map[ypath.Path]cypressNode), failCreate: tt.failCreate, failSet: tt.failSet, err: cause,
+				nodes: make(map[ypath.Path]cypressNode), failExists: tt.failExists, failCreate: tt.failCreate, failSet: tt.failSet, err: cause,
 			}
 			err := WriteConfig(context.Background(), c, "//sys/task_proxies", TaskProxyConfig{BaseDomain: "example.com"})
 			require.ErrorIs(t, err, cause)
 			require.ErrorContains(t, err, tt.message)
 		})
 	}
+}
+
+func TestWriteConfigCreatesInitializedDocumentEvenIfSetFails(t *testing.T) {
+	cause := errors.New("permission denied")
+	c := &configYT{nodes: make(map[ypath.Path]cypressNode), failSet: true, err: cause}
+	config := TaskProxyConfig{BaseDomain: "example.com", Routing: DefaultRoutingConfig()}
+	require.ErrorIs(t, WriteConfig(context.Background(), c, "//proxy", config), cause)
+	var published TaskProxyConfig
+	require.NoError(t, yson.Unmarshal(c.nodes["//proxy/config"].value, &published))
+	require.Equal(t, config, published)
+}
+
+func TestWriteConfigPreservesServicesTableLink(t *testing.T) {
+	services := cypressNode{nodeType: ytsdk.NodeTable, value: []byte("existing rows")}
+	link := cypressNode{nodeType: ytsdk.NodeLink, target: "//tables/services"}
+	c := &configYT{nodes: map[ypath.Path]cypressNode{
+		"//proxy/services": link, "//tables/services": services,
+	}}
+	require.NoError(t, WriteConfig(context.Background(), c, "//proxy", TaskProxyConfig{BaseDomain: "example.com"}))
+	require.Equal(t, link, c.nodes["//proxy/services"])
+	require.Equal(t, services, c.nodes["//tables/services"])
 }

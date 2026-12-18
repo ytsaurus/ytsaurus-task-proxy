@@ -16,15 +16,14 @@ type TaskProxyConfig struct {
 	Routing    RoutingConfig `yson:"routing"`
 }
 
-// WriteConfig prepares discovery metadata before the server starts serving.
-// Existing service rows are preserved; the config document is refreshed on each start.
+// WriteConfig publishes discovery metadata, preserving existing service rows.
 func WriteConfig(ctx context.Context, yt ytsdk.Client, dirPath string, config TaskProxyConfig) error {
 	dir := ypath.Path(dirPath)
-	if err := createCypressNode(ctx, yt, dir.Child(servicesTableName), ytsdk.NodeTable); err != nil {
+	if err := createCypressNode(ctx, yt, dir.Child(servicesTableName), ytsdk.NodeTable, nil); err != nil {
 		return err
 	}
 	configPath := dir.Child("config")
-	if err := createCypressNode(ctx, yt, configPath, ytsdk.NodeDocument); err != nil {
+	if err := createCypressNode(ctx, yt, configPath, ytsdk.NodeDocument, map[string]any{"value": config}); err != nil {
 		return err
 	}
 	started := time.Now()
@@ -37,11 +36,22 @@ func WriteConfig(ctx context.Context, yt ytsdk.Client, dirPath string, config Ta
 	return nil
 }
 
-func createCypressNode(ctx context.Context, yt ytsdk.Client, path ypath.Path, nodeType ytsdk.NodeType) error {
+func createCypressNode(ctx context.Context, yt ytsdk.Client, path ypath.Path, nodeType ytsdk.NodeType, attributes map[string]any) error {
 	started := time.Now()
-	_, err := yt.CreateNode(ctx, path, nodeType, &ytsdk.CreateNodeOptions{
+	exists, err := yt.NodeExists(ctx, path, nil)
+	defaultMetrics.ObserveYTDuration("node_exists", time.Since(started))
+	if err != nil {
+		defaultMetrics.ObserveYTError("node_exists", err)
+		return fmt.Errorf("failed to check task proxy path %q: %w", path, err)
+	}
+	if exists {
+		return nil
+	}
+	started = time.Now()
+	_, err = yt.CreateNode(ctx, path, nodeType, &ytsdk.CreateNodeOptions{
 		Recursive:      true,
 		IgnoreExisting: true,
+		Attributes:     attributes,
 	})
 	defaultMetrics.ObserveYTDuration("create_node", time.Since(started))
 	if err != nil {
