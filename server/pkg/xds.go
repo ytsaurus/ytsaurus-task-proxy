@@ -3,7 +3,11 @@ package pkg
 import (
 	"fmt"
 	"log"
+	"maps"
 	"net"
+	"net/url"
+	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -37,7 +41,9 @@ import (
 )
 
 const (
-	extAuthClusterName = "extAuthz"
+	extAuthClusterName        = "extAuthz"
+	extAuthFilterName         = "envoy.filters.http.ext_authz"
+	pathOperationIDContextKey = "task_proxy_path_operation_id"
 
 	websocketUpgradeType = "websocket"
 
@@ -67,13 +73,32 @@ func ServeGRPC(s serverv3.Server, authServer *authServer) error {
 	return gs.Serve(lis)
 }
 
-func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string, tls bool, authEnabled bool, timeoutConfig TaskProxyTimeoutConfig) (*cachev3.Snapshot, error) {
+func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string, tls bool, authEnabled bool, timeoutConfig TaskProxyTimeoutConfig, routingConfig RoutingConfig) (*cachev3.Snapshot, error) {
 	var clusters []cachetypes.Resource
 	var vhosts []*routev3.VirtualHost
 
-	var defaultVhostRoutes []*routev3.Route
+	var defaultVhostRoutes, pathRoutes []*routev3.Route
+	pathHeaders := []*routev3.HeaderMatcher{{
+		Name: ":authority",
+		HeaderMatchSpecifier: &routev3.HeaderMatcher_SafeRegexMatch{
+			SafeRegexMatch: &matcherv3.RegexMatcher{
+				Regex: "(?i)(task-proxy\\.)?" + regexp.QuoteMeta(baseDomain) + "(:[0-9]+)?",
+			},
+		},
+	}}
+	if routingConfig.HeadersEnabled {
+		// Explicit selectors belong to the header routes, even if they match no task.
+		for _, name := range []string{idRouterHeaderName, operationIDRouterHeaderName, operationAliasRouterHeaderName} {
+			pathHeaders = append(pathHeaders, &routev3.HeaderMatcher{
+				Name:                 name,
+				HeaderMatchSpecifier: &routev3.HeaderMatcher_PresentMatch{PresentMatch: true},
+				InvertMatch:          true,
+			})
+		}
+	}
 
-	for hash, task := range hashToTask {
+	for _, hash := range slices.Sorted(maps.Keys(hashToTask)) {
+		task := hashToTask[hash]
 		grpc := task.protocol == GRPC
 		vhostName := fmt.Sprintf("%s-%s-%s", task.operationID, task.taskName, task.service)
 
@@ -104,54 +129,63 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 			}}
 		}
 		action := &routev3.Route_Route{Route: routeAction}
-		domains := []string{getTaskHashDomain(hash, baseDomain)}
-		if task.operationAlias != "" {
-			domains = append(domains, getTaskAliasDomain(task, baseDomain))
+		if routingConfig.HostnameEnabled {
+			domains := []string{getTaskHashDomain(hash, baseDomain)}
+			if task.operationAlias != "" {
+				domains = append(domains, getTaskAliasDomain(task, baseDomain))
+			}
+			vhosts = append(vhosts, &routev3.VirtualHost{
+				Name:    vhostName,
+				Domains: domains,
+				Routes: []*routev3.Route{{
+					Match:  &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
+					Action: action,
+				}},
+			})
 		}
-		// route either by domain(-s)
-		vhosts = append(vhosts, &routev3.VirtualHost{
-			Name:    vhostName,
-			Domains: domains,
-			Routes: []*routev3.Route{{
-				Match:  &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
+		if routingConfig.PathEnabled {
+			for _, path := range taskRoutePaths(hash, task) {
+				pathRoutes = append(pathRoutes, makeTaskPathRoutes(path, task.operationID, pathHeaders, routeAction, authEnabled)...)
+			}
+		}
+
+		if routingConfig.HeadersEnabled {
+			defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
+				Match: &routev3.RouteMatch{
+					PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
+					Headers:       makeHeaderMatchers(map[string]string{idRouterHeaderName: hash}),
+				},
 				Action: action,
-			}},
-		})
-		// ... or by custom header(-s)
-		defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
-			Match: &routev3.RouteMatch{
-				PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
-				Headers:       makeHeaderMatchers(map[string]string{idRouterHeaderName: hash}),
-			},
-			Action: action,
-		})
-		defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
-			Match: &routev3.RouteMatch{
-				PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
-				Headers: makeHeaderMatchers(map[string]string{
-					operationIDRouterHeaderName: task.operationID,
-					taskNameRouterHeaderName:    task.taskName,
-					serviceRouteHeaderName:      task.service,
-				}),
-			},
-			Action: action,
-		})
-		if task.operationAlias != "" {
+			})
 			defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
 				Match: &routev3.RouteMatch{
 					PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
 					Headers: makeHeaderMatchers(map[string]string{
-						operationAliasRouterHeaderName: task.operationAlias,
-						taskNameRouterHeaderName:       task.taskName,
-						serviceRouteHeaderName:         task.service,
+						operationIDRouterHeaderName: task.operationID,
+						taskNameRouterHeaderName:    task.taskName,
+						serviceRouteHeaderName:      task.service,
 					}),
 				},
 				Action: action,
 			})
+			if task.operationAlias != "" {
+				defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
+					Match: &routev3.RouteMatch{
+						PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"},
+						Headers: makeHeaderMatchers(map[string]string{
+							operationAliasRouterHeaderName: task.operationAlias,
+							taskNameRouterHeaderName:       task.taskName,
+							serviceRouteHeaderName:         task.service,
+						}),
+					},
+					Action: action,
+				})
+			}
 		}
 	}
 
-	defaultVhostRoutes = append(defaultVhostRoutes, &routev3.Route{
+	defaultVhostRoutes = append(defaultVhostRoutes, pathRoutes...)
+	fallback := &routev3.Route{
 		Match: &routev3.RouteMatch{PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: "/"}},
 		Action: &routev3.Route_DirectResponse{
 			DirectResponse: &routev3.DirectResponseAction{
@@ -161,7 +195,15 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 				},
 			},
 		},
-	})
+	}
+	if authEnabled && routingConfig == (RoutingConfig{}) {
+		fallback.TypedPerFilterConfig = map[string]*anypb.Any{
+			extAuthFilterName: mustAny(&extauthzv3.ExtAuthzPerRoute{
+				Override: &extauthzv3.ExtAuthzPerRoute_Disabled{Disabled: true},
+			}),
+		}
+	}
+	defaultVhostRoutes = append(defaultVhostRoutes, fallback)
 	vhosts = append(vhosts, &routev3.VirtualHost{
 		Name:    "vhost_default",
 		Domains: []string{"*"},
@@ -192,7 +234,7 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 	var httpFilters []*hcmv3.HttpFilter
 	if authEnabled {
 		httpFilters = append(httpFilters, &hcmv3.HttpFilter{
-			Name: "envoy.filters.http.ext_authz",
+			Name: extAuthFilterName,
 			ConfigType: &hcmv3.HttpFilter_TypedConfig{
 				TypedConfig: mustAny(authz),
 			},
@@ -290,6 +332,49 @@ func makeSnapshot(hashToTask map[string]Task, version string, baseDomain string,
 		return nil, err
 	}
 	return snap, snap.Consistent()
+}
+
+func taskRoutePaths(hash string, task Task) []string {
+	suffix := "/" + url.PathEscape(task.taskName) + "/" + url.PathEscape(task.service)
+	paths := []string{"/tasks/" + hash, "/tasks/id/" + task.operationID + suffix}
+	if task.operationAlias != "" {
+		paths = append(paths, "/tasks/alias/"+url.PathEscape(task.operationAlias)+suffix)
+	}
+	return paths
+}
+
+func makeTaskPathRoutes(path, operationID string, headers []*routev3.HeaderMatcher, upstream *routev3.RouteAction, authEnabled bool) []*routev3.Route {
+	action := proto.CloneOf(upstream)
+	action.PrefixRewrite = "/"
+	// Keep job cookies scoped to the subdomain routes.
+	exact := &routev3.Route{
+		Action:                  &routev3.Route_Route{Route: action},
+		RequestHeadersToRemove:  []string{"cookie"},
+		ResponseHeadersToRemove: []string{"set-cookie", "clear-site-data"},
+	}
+	if authEnabled {
+		// Envoy applies route header removals after the authorization filter.
+		exact.RequestHeadersToRemove = append(exact.RequestHeadersToRemove, "authorization")
+		exact.TypedPerFilterConfig = map[string]*anypb.Any{
+			extAuthFilterName: mustAny(&extauthzv3.ExtAuthzPerRoute{
+				Override: &extauthzv3.ExtAuthzPerRoute_CheckSettings{
+					CheckSettings: &extauthzv3.CheckSettings{
+						ContextExtensions: map[string]string{pathOperationIDContextKey: operationID},
+					},
+				},
+			}),
+		}
+	}
+	prefix := proto.CloneOf(exact)
+	exact.Match = &routev3.RouteMatch{
+		PathSpecifier: &routev3.RouteMatch_Path{Path: path},
+		Headers:       headers,
+	}
+	prefix.Match = &routev3.RouteMatch{
+		PathSpecifier: &routev3.RouteMatch_Prefix{Prefix: path + "/"},
+		Headers:       headers,
+	}
+	return []*routev3.Route{exact, prefix}
 }
 
 func makeCluster(name string, host string, port uint32, grpc bool, resolveDomain bool, connectTimeout time.Duration) *clusterv3.Cluster {

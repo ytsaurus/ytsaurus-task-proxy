@@ -15,6 +15,62 @@ For more information, refer to:
 - [Spark UI](https://ytsaurus.tech/docs/user-guide/data-processing/spyt/spark-ui) to learn how to open UI of [SPYT](https://ytsaurus.tech/docs/en/user-guide/data-processing/spyt/overview) clusters and jobs,
 - [Admin docs](https://ytsaurus.tech/docs/admin-guide/install-task-proxy) for installation instructions.
 
+## Configuring routing
+
+All three routing modes are enabled by default. Set the corresponding startup
+flag or Helm value to `false` to disable a mode independently.
+The chart omits arguments for enabled modes so the defaults work with older
+server images. To disable a mode, use a server image that supports these flags
+and select it with `server.image.tag`.
+
+| Routing mode | Server flag | Helm value | When to use it |
+| --- | --- | --- | --- |
+| Hostname | `-routing-hostname` | `routing.hostname` | Browser UIs such as Spark UI that need separate origins. |
+| Request headers | `-routing-headers` | `routing.headers` | API clients that can set task selector headers on a shared endpoint. |
+| URL path | `-routing-path` | `routing.path` | API clients that select a service by URL on a shared endpoint. |
+
+For example, set these Helm values to allow only path routing:
+
+```yaml
+routing:
+  hostname: false
+  headers: false
+  path: true
+```
+
+Disabling all three modes makes service requests return HTTP 404 with or without
+authorization enabled. The `services` table continues to list the hash-based
+hostname as the service identifier.
+
+## Accessing a service by path
+
+Path routing accepts the configured base domain and `task-proxy.<base-domain>`.
+Point DNS for the chosen hostname at task proxy, include it in the TLS certificate,
+and preserve the request hostname if an ingress forwards the traffic.
+
+- `/tasks/<service-descriptor-hash>`
+- `/tasks/alias/<operation-alias>/<task-name>/<service>`
+- `/tasks/id/<operation-id>/<task-name>/<service>`
+
+Operation aliases must be 1–30 characters long and may contain only lowercase
+ASCII letters (`a-z`), digits (`0-9`), and underscores (`_`).
+
+For example, request
+`https://task-proxy.my-cluster.ytsaurus.example.net/tasks/alias/my_operation/worker/api/status`
+with an `Authorization: OAuth <token>` or `Authorization: Bearer <token>` header
+or the configured YTsaurus authentication cookie when authorization is enabled.
+When header routing is enabled, task selector headers take precedence over path
+routing.
+
+The proxy forwards this example as `/status`. It preserves the query string and
+forwards a bare selector, with or without a trailing slash, as `/`.
+
+Browser documents served by path on the same host and port share an origin
+across services. Path routes strip cookies before forwarding requests and
+responses. When YTsaurus authorization is enabled, the proxy also strips
+`Authorization` before forwarding to the service. When it is disabled, the
+service can use `Authorization` for its own authentication.
+
 ## Annotating an operation
 
 To publish services from a regular YTsaurus operation, add the `task_proxy` annotation to its specification. `enabled` is required; `tasks_info` describes services by task name, service name, protocol, and zero-based job port index.

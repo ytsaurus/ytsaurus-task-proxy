@@ -76,7 +76,7 @@ func TestAuthCheckTimeoutInConfigDump(t *testing.T) {
 	state := func(version string, timeout time.Duration) map[string]any {
 		config := DefaultTaskProxyTimeoutConfig()
 		config.AuthCheckTimeout = timeout
-		snapshot, err := makeSnapshot(nil, version, "example.com", false, true, config)
+		snapshot, err := makeSnapshot(nil, version, "example.com", false, true, config, DefaultRoutingConfig())
 		require.NoError(t, err)
 		listener, err := protojson.Marshal(snapshot.GetResources(resourcev3.ListenerType)["listener_0"])
 		require.NoError(t, err)

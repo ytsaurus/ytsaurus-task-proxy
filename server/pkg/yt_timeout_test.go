@@ -86,7 +86,7 @@ func TestAuthorizationYTClientTimeouts(t *testing.T) {
 			client, err := CreateYTClient(proxy, &ytsdk.TokenCredentials{Token: "service-token"}, timeout, nil)
 			require.NoError(t, err)
 			t.Cleanup(client.Stop)
-			auth := CreateAuthServer(client, proxy, timeout, &SimpleLogger{}, "", AuthCacheConfig{})
+			auth := CreateAuthServer(client, proxy, timeout, &SimpleLogger{}, "", AuthCacheConfig{}, DefaultRoutingConfig())
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			result, _, err := auth.checkOperationPermission(ctx, "1-2-3-4", map[string]string{"authorization": "OAuth test-token"})

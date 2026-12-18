@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"sort"
@@ -20,6 +21,7 @@ import (
 func main() {
 	ctx := context.Background()
 	defaultTimeoutConfig := pkg.DefaultTaskProxyTimeoutConfig()
+	routingConfig := pkg.DefaultRoutingConfig()
 
 	var args struct {
 		ytProxy                  string
@@ -46,6 +48,9 @@ func main() {
 	flag.StringVar(&args.ytProxy, "yt-proxy", "", "YT proxy host")
 	flag.StringVar(&args.ytTokenPath, "yt-token-path", "", "YT token path")
 	flag.StringVar(&args.baseDomain, "base-domain", "", "base domain for jobs")
+	flag.BoolVar(&routingConfig.HostnameEnabled, "routing-hostname", routingConfig.HostnameEnabled, "enable selection of services by hostname")
+	flag.BoolVar(&routingConfig.HeadersEnabled, "routing-headers", routingConfig.HeadersEnabled, "enable selection of services by request headers")
+	flag.BoolVar(&routingConfig.PathEnabled, "routing-path", routingConfig.PathEnabled, "enable selection of services by URL path")
 	flag.StringVar(&args.dirPath, "dir-path", "", "Task proxy directory path")
 	flag.UintVar(&args.discoveryPeriodSeconds, "discovery-period-seconds", 60, "services discovery period in seconds")
 	flag.BoolVar(&args.authEnabled, "auth-enabled", true, "operation auth enabled")
@@ -124,6 +129,9 @@ func main() {
 	}
 	log.Printf("configured timeouts: auth-check-timeout=%s, yt-light-request-timeout=%s", timeoutConfig.AuthCheckTimeout, args.ytLightRequestTimeout)
 	log.Printf("configured user request metrics: user-request-metrics-enabled=%t, user-request-series-ttl=%s, user-request-max-users=%d", args.userMetricsEnabled, args.userRequestSeriesTTL, args.userRequestMaxUsers)
+	routingSettings := fmt.Sprintf("routing-hostname=%t, routing-headers=%t, routing-path=%t",
+		routingConfig.HostnameEnabled, routingConfig.HeadersEnabled, routingConfig.PathEnabled)
+	log.Printf("configured routing: %s", routingSettings)
 
 	ytTokenBytes, err := os.ReadFile(args.ytTokenPath)
 	if err != nil {
@@ -156,9 +164,9 @@ func main() {
 		Capacity:                     args.authCacheCapacity,
 		MaxConcurrentBackendRequests: args.authCacheMaxConcurrency,
 		RefreshBeforeSeconds:         args.authCacheRefreshBefore,
-	})
+	}, routingConfig)
 
-	taskUpdater := pkg.CreateTaskUpdater(args.baseDomain, tls, args.authEnabled, timeoutConfig, authServer, taskDiscovery, cache)
+	taskUpdater := pkg.CreateTaskUpdater(args.baseDomain, tls, args.authEnabled, timeoutConfig, authServer, taskDiscovery, cache, routingConfig)
 
 	if args.userMetricsEnabled {
 		pkg.DefaultMetrics().EnableUserRequestMetrics(args.userRequestMaxUsers)
@@ -187,6 +195,8 @@ func main() {
 			hashToTask := make(map[string]pkg.Task)
 			operationAliasToID := make(map[string]string)
 			var buf bytes.Buffer
+			buf.WriteString(routingSettings)
+			buf.WriteByte('\n')
 			for _, task := range tasks {
 				buf.Write([]byte(task.IDWithHostPort()))
 				hashToTask[task.Hash()] = task
