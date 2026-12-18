@@ -156,6 +156,7 @@ func main() {
 
 	if err := pkg.WriteConfig(ctx, ytClient, args.dirPath, pkg.TaskProxyConfig{
 		BaseDomain: args.baseDomain,
+		Routing:    routingConfig,
 	}); err != nil {
 		log.Fatalf("failed to initialize task proxy Cypress nodes: %v", err)
 	}

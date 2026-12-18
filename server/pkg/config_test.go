@@ -74,6 +74,7 @@ func TestWriteConfigPublishesConfigBeforeDiscovery(t *testing.T) {
 			c := &configYT{nodes: make(map[ypath.Path]cypressNode)}
 			config := TaskProxyConfig{
 				BaseDomain: "tasks.example.com",
+				Routing:    RoutingConfig{HostnameEnabled: true, HeadersEnabled: true, PathEnabled: false},
 			}
 			require.NoError(t, WriteConfig(context.Background(), c, dir, config))
 			path := ypath.Path(dir)
@@ -84,6 +85,11 @@ func TestWriteConfigPublishesConfigBeforeDiscovery(t *testing.T) {
 			require.NoError(t, yson.Unmarshal(c.nodes[path.Child("config")].value, &published))
 			require.Equal(t, map[string]any{
 				"base_domain": "tasks.example.com",
+				"routing": map[string]any{
+					"hostname": true,
+					"headers":  true,
+					"path":     false,
+				},
 			}, published)
 		})
 	}
@@ -94,19 +100,28 @@ func TestWriteConfigRefreshesConfigAndPreservesServices(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, WriteConfig(ctx, c, "//sys/task_proxies", TaskProxyConfig{
 		BaseDomain: "old.example.com",
+		Routing:    RoutingConfig{HostnameEnabled: true, HeadersEnabled: true},
 	}))
 	servicesPath := ypath.Path("//sys/task_proxies/services")
 	services := c.nodes[servicesPath]
 	services.value = []byte("existing service rows")
 	c.nodes[servicesPath] = services
 
-	config := TaskProxyConfig{BaseDomain: "new.example.com"}
+	config := TaskProxyConfig{
+		BaseDomain: "new.example.com",
+		Routing:    RoutingConfig{PathEnabled: true},
+	}
 	require.NoError(t, WriteConfig(ctx, c, "//sys/task_proxies", config))
 	require.Equal(t, services, c.nodes[servicesPath])
 	var published map[string]any
 	require.NoError(t, yson.Unmarshal(c.nodes["//sys/task_proxies/config"].value, &published))
 	require.Equal(t, map[string]any{
 		"base_domain": "new.example.com",
+		"routing": map[string]any{
+			"hostname": false,
+			"headers":  false,
+			"path":     true,
+		},
 	}, published)
 }
 

@@ -9,10 +9,11 @@ import (
 	ytsdk "go.ytsaurus.tech/yt/go/yt"
 )
 
-// TaskProxyConfig publishes the base domain derived from the server's flags.
+// TaskProxyConfig publishes client-facing settings derived from the server's flags.
 // It is discovery metadata, not a source of server configuration.
 type TaskProxyConfig struct {
-	BaseDomain string `yson:"base_domain"`
+	BaseDomain string        `yson:"base_domain"`
+	Routing    RoutingConfig `yson:"routing"`
 }
 
 // WriteConfig prepares discovery metadata before the server starts serving.
