@@ -89,10 +89,13 @@ func (c *configYT) SetNode(_ context.Context, path ypath.YPath, value any, _ *yt
 	return nil
 }
 
-func TestWriteConfigCreatesDiscoveryMetadata(t *testing.T) {
+func TestWriteConfigPublishesConfigWithoutServicesTableAccess(t *testing.T) {
 	for _, dir := range []string{"//sys/task_proxies", "//custom/proxy"} {
 		t.Run(dir, func(t *testing.T) {
-			c := &configYT{nodes: make(map[ypath.Path]cypressNode)}
+			servicesPath := ypath.Path(dir).Child("services")
+			c := &configYT{
+				nodes: make(map[ypath.Path]cypressNode), failExists: servicesPath, failCreate: servicesPath, err: errors.New("services access denied"),
+			}
 			config := TaskProxyConfig{
 				BaseDomain: "tasks.example.com",
 				Routing:    RoutingConfig{HostnameEnabled: true, HeadersEnabled: true, PathEnabled: false},
@@ -100,7 +103,7 @@ func TestWriteConfigCreatesDiscoveryMetadata(t *testing.T) {
 			require.NoError(t, WriteConfig(context.Background(), c, dir, config))
 			path := ypath.Path(dir)
 			require.Equal(t, ytsdk.NodeMap, c.nodes[path].nodeType)
-			require.Equal(t, ytsdk.NodeTable, c.nodes[path.Child("services")].nodeType)
+			require.NotContains(t, c.nodes, servicesPath)
 			require.Equal(t, ytsdk.NodeDocument, c.nodes[path.Child("config")].nodeType)
 			var published map[string]any
 			require.NoError(t, yson.Unmarshal(c.nodes[path.Child("config")].value, &published))
@@ -124,8 +127,7 @@ func TestWriteConfigRefreshesConfigAndPreservesServices(t *testing.T) {
 		Routing:    RoutingConfig{HostnameEnabled: true, HeadersEnabled: true},
 	}))
 	servicesPath := ypath.Path("//sys/task_proxies/services")
-	services := c.nodes[servicesPath]
-	services.value = []byte("existing service rows")
+	services := cypressNode{nodeType: ytsdk.NodeTable, value: []byte("existing service rows")}
 	c.nodes[servicesPath] = services
 
 	config := TaskProxyConfig{
@@ -154,8 +156,6 @@ func TestWriteConfigReportsFailures(t *testing.T) {
 		failSet    bool
 		message    string
 	}{
-		{"services lookup", "//sys/task_proxies/services", "", false, "failed to check task proxy path"},
-		{"services creation", "", "//sys/task_proxies/services", false, "failed to create task proxy table"},
 		{"config lookup", "//sys/task_proxies/config", "", false, "failed to check task proxy path"},
 		{"config creation", "", "//sys/task_proxies/config", false, "failed to create task proxy document"},
 		{"config publication", "", "", true, "failed to publish task proxy config"},
@@ -180,15 +180,4 @@ func TestWriteConfigCreatesInitializedDocumentEvenIfSetFails(t *testing.T) {
 	var published TaskProxyConfig
 	require.NoError(t, yson.Unmarshal(c.nodes["//proxy/config"].value, &published))
 	require.Equal(t, config, published)
-}
-
-func TestWriteConfigPreservesServicesTableLink(t *testing.T) {
-	services := cypressNode{nodeType: ytsdk.NodeTable, value: []byte("existing rows")}
-	link := cypressNode{nodeType: ytsdk.NodeLink, target: "//tables/services"}
-	c := &configYT{nodes: map[ypath.Path]cypressNode{
-		"//proxy/services": link, "//tables/services": services,
-	}}
-	require.NoError(t, WriteConfig(context.Background(), c, "//proxy", TaskProxyConfig{BaseDomain: "example.com"}))
-	require.Equal(t, link, c.nodes["//proxy/services"])
-	require.Equal(t, services, c.nodes["//tables/services"])
 }

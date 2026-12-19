@@ -197,6 +197,9 @@ func main() {
 		var version string
 		discoveryPeriod := time.Duration(args.discoveryPeriodSeconds) * time.Second
 		for {
+			if err := taskDiscovery.EnsureServicesTable(ctx); err != nil {
+				logger.Errorf("failed to initialize services table: %v", err)
+			}
 			tasks, err := taskDiscovery.Discovery(ctx)
 			if err != nil {
 				pkg.DefaultMetrics().ObserveDiscoveryFailure("discovery", err)

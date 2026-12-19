@@ -314,8 +314,13 @@ func (d *taskDiscovery) processTaskProxyAnnotatedOperation(ctx context.Context, 
 	return tasks, nil
 }
 
+// EnsureServicesTable creates the services table if it does not exist.
+func (d *taskDiscovery) EnsureServicesTable(ctx context.Context) error {
+	return createCypressNode(ctx, d.yt, d.tablePath, ytsdk.NodeTable, nil)
+}
+
 func (d *taskDiscovery) save(ctx context.Context, hashToTask map[string]Task) error {
-	if err := createCypressNode(ctx, d.yt, d.tablePath, ytsdk.NodeTable, nil); err != nil {
+	if err := d.EnsureServicesTable(ctx); err != nil {
 		return err
 	}
 	writeTableStarted := time.Now()

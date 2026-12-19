@@ -16,13 +16,9 @@ type TaskProxyConfig struct {
 	Routing    RoutingConfig `yson:"routing"`
 }
 
-// WriteConfig publishes discovery metadata, preserving existing service rows.
+// WriteConfig publishes the task-proxy config document.
 func WriteConfig(ctx context.Context, yt ytsdk.Client, dirPath string, config TaskProxyConfig) error {
-	dir := ypath.Path(dirPath)
-	if err := createCypressNode(ctx, yt, dir.Child(servicesTableName), ytsdk.NodeTable, nil); err != nil {
-		return err
-	}
-	configPath := dir.Child("config")
+	configPath := ypath.Path(dirPath).Child("config")
 	if err := createCypressNode(ctx, yt, configPath, ytsdk.NodeDocument, map[string]any{"value": config}); err != nil {
 		return err
 	}
