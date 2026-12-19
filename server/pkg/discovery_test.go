@@ -17,6 +17,42 @@ import (
 	"go.ytsaurus.tech/yt/go/yterrors"
 )
 
+func TestEnsureServicesTable(t *testing.T) {
+	for _, fail := range []string{"", "lookup", "creation"} {
+		t.Run("failure="+fail, func(t *testing.T) {
+			cause := errors.New("services access denied")
+			c := &configYT{nodes: make(map[ypath.Path]cypressNode), err: cause}
+			path := ypath.Path("//proxy/services")
+			if fail == "lookup" {
+				c.failExists = path
+			} else if fail == "creation" {
+				c.failCreate = path
+			}
+			d := CreateTaskDiscovery("example.com", "//proxy", c, &SimpleLogger{})
+			err := d.EnsureServicesTable(context.Background())
+			if fail != "" {
+				require.ErrorIs(t, err, cause)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, ytsdk.NodeTable, c.nodes[path].nodeType)
+			require.NotContains(t, c.nodes, ypath.Path("//proxy/config"))
+		})
+	}
+}
+
+func TestEnsureServicesTablePreservesLink(t *testing.T) {
+	services := cypressNode{nodeType: ytsdk.NodeTable, value: []byte("existing rows")}
+	link := cypressNode{nodeType: ytsdk.NodeLink, target: "//tables/services"}
+	c := &configYT{nodes: map[ypath.Path]cypressNode{
+		"//proxy/services": link, "//tables/services": services,
+	}}
+	d := CreateTaskDiscovery("example.com", "//proxy", c, &SimpleLogger{})
+	require.NoError(t, d.EnsureServicesTable(context.Background()))
+	require.Equal(t, link, c.nodes["//proxy/services"])
+	require.Equal(t, services, c.nodes["//tables/services"])
+}
+
 func TestParseTaskProxyAnnotation(t *testing.T) {
 	for _, tt := range []struct {
 		name       string

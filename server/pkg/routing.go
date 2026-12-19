@@ -1,9 +1,9 @@
 package pkg
 
 type RoutingConfig struct {
-	HostnameEnabled bool
-	HeadersEnabled  bool
-	PathEnabled     bool
+	HostnameEnabled bool `yson:"hostname"`
+	HeadersEnabled  bool `yson:"headers"`
+	PathEnabled     bool `yson:"path"`
 }
 
 func DefaultRoutingConfig() RoutingConfig {
