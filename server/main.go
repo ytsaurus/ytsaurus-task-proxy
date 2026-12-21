@@ -154,6 +154,20 @@ func main() {
 		}
 	}
 
+	// Publish independently of discovery and refresh metadata after rolling updates.
+	go func() {
+		config := pkg.TaskProxyConfig{BaseDomain: args.baseDomain, Routing: routingConfig}
+		for {
+			publishCtx, cancel := context.WithTimeout(ctx, args.ytLightRequestTimeout)
+			err := pkg.WriteConfig(publishCtx, ytClient, args.dirPath, config)
+			cancel()
+			if err != nil {
+				logger.Errorf("failed to publish task proxy config: %v", err)
+			}
+			time.Sleep(time.Duration(args.discoveryPeriodSeconds) * time.Second)
+		}
+	}()
+
 	cache := cachev3.NewSnapshotCache(true, cachev3.IDHash{}, logger)
 
 	taskDiscovery := pkg.CreateTaskDiscovery(args.baseDomain, args.dirPath, ytClient, &logger)
@@ -183,6 +197,9 @@ func main() {
 		var version string
 		discoveryPeriod := time.Duration(args.discoveryPeriodSeconds) * time.Second
 		for {
+			if err := taskDiscovery.EnsureServicesTable(ctx); err != nil {
+				logger.Errorf("failed to initialize services table: %v", err)
+			}
 			tasks, err := taskDiscovery.Discovery(ctx)
 			if err != nil {
 				pkg.DefaultMetrics().ObserveDiscoveryFailure("discovery", err)
